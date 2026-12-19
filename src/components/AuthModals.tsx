@@ -26,7 +26,6 @@ import {
   loginUser,
   registerUser,
   resetUserPassword,
-  saveLocalSupportMessage,
 } from '../lib/storage';
 import { formatShortDate } from '../lib/formatters';
 
@@ -294,10 +293,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   );
 };
 
-// 2. Formulari directe a Gmail (EmailJS -> hablackplus@gmail.com o fallback local)
+// 2. Formulari directe a Gmail via EmailJS (hablackplus@gmail.com)
 interface SupportContactModalProps {
   onClose: () => void;
-  onSent: (channel: 'emailjs' | 'local') => void;
+  onSent: (channel: 'emailjs') => void;
 }
 
 export const SupportContactModal: React.FC<SupportContactModalProps> = ({
@@ -324,17 +323,21 @@ export const SupportContactModal: React.FC<SupportContactModalProps> = ({
     setSending(true);
     setError('');
     try {
-      const channel = await sendSupportEmailViaEmailJs(username, message);
-      if (channel === 'local') {
-        saveLocalSupportMessage(username, message);
-      }
-      onSent(channel);
+      await sendSupportEmailViaEmailJs(username, message);
+      onSent('emailjs');
       onClose();
-    } catch {
-      // Si EmailJS falla, desem en local perquè l'usuari no perdi el missatge
-      saveLocalSupportMessage(username, message);
-      onSent('local');
-      onClose();
+    } catch (err) {
+      const detail =
+        err instanceof Error
+          ? err.message
+          : typeof err === 'object' && err !== null && 'text' in err && typeof err.text === 'string'
+            ? err.text
+            : '';
+      setError(
+        detail
+          ? `No s’ha pogut enviar el missatge: ${detail} Torna-ho a provar.`
+          : 'No s’ha pogut enviar el missatge a través d’EmailJS. Comprova la connexió i torna-ho a provar.'
+      );
     } finally {
       setSending(false);
     }
@@ -383,8 +386,8 @@ export const SupportContactModal: React.FC<SupportContactModalProps> = ({
         </div>
 
         {!emailConfigured && (
-          <p className="text-xs text-[#8b949e] leading-relaxed">
-            EmailJS encara no té claus configurades; el missatge es desarà localment perquè l’Admin el pugui consultar al panell d’usuaris.
+          <p className="text-xs text-[#f85149] leading-relaxed">
+            EmailJS no està configurat. No es podrà enviar el missatge fins que s’afegeixin les credencials.
           </p>
         )}
 

@@ -625,8 +625,8 @@ export const SqlSetupModal: React.FC<SqlSetupModalProps> = ({
             </div>
             <p className="text-[#8b949e] mt-1">
               Destinació: <span className="font-mono text-[#e6edf3]">{SUPPORT_DESTINATION_EMAIL}</span>.
-              Variables plantilla: <span className="font-mono">from_username</span>,{' '}
-              <span className="font-mono">message</span>, <span className="font-mono">to_email</span>.
+              Variables plantilla: <span className="font-mono">username</span>,{' '}
+              <span className="font-mono">message</span>.
             </p>
           </div>
         </div>

@@ -82,17 +82,45 @@ export async function waitForSupabaseClient(
   return null;
 }
 
+async function waitForEmailJsClient(timeoutMs = 3000) {
+  if (typeof window !== 'undefined' && window.emailjs?.send) {
+    return window.emailjs;
+  }
+
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < timeoutMs) {
+    await new Promise((resolve) => window.setTimeout(resolve, 100));
+    if (typeof window !== 'undefined' && window.emailjs?.send) {
+      return window.emailjs;
+    }
+  }
+
+  return null;
+}
+
 export async function sendSupportEmailViaEmailJs(
   username: string,
   message: string
-): Promise<'emailjs' | 'local'> {
-  if (!isEmailJsConfigured()) {
-    return 'local';
+): Promise<'emailjs'> {
+  const cleanUsername = username.trim();
+  const cleanMessage = message.trim();
+
+  if (!cleanUsername) {
+    throw new Error('Introdueix el teu nom d’usuari.');
+  }
+  if (!cleanMessage) {
+    throw new Error('Escriu el missatge o enganxa el codi que vols enviar.');
   }
 
-  const emailjs = typeof window !== 'undefined' ? window.emailjs : undefined;
+  if (!isEmailJsConfigured()) {
+    throw new Error('El servei de correu EmailJS no està configurat correctament.');
+  }
+
+  const emailjs = await waitForEmailJsClient();
   if (!emailjs?.send) {
-    return 'local';
+    throw new Error(
+      'No s’ha pogut carregar el servei EmailJS. Comprova la connexió a internet i torna-ho a provar.'
+    );
   }
 
   const publicKey = resolveEmailJsPublicKey();
@@ -105,10 +133,8 @@ export async function sendSupportEmailViaEmailJs(
     resolveEmailJsServiceId(),
     resolveEmailJsTemplateId(),
     {
-      to_email: SUPPORT_DESTINATION_EMAIL,
-      from_username: username.trim(),
-      message: message.trim(),
-      sent_at: new Date().toLocaleString('ca-ES'),
+      username: cleanUsername,
+      message: cleanMessage,
     },
     publicKey
   );
@@ -211,11 +237,10 @@ on conflict (name) do update
 
 // ============================================================================
 // CONFIGURACIÓ DE SUPABASE I EMAILJS
-// Credencials connectades al projecte real de Supabase.
-// Per a EmailJS, enganxa les teves claus reals quan vulguis enviar correus.
+// Credencials reals connectades a Supabase i EmailJS (enviament a Gmail).
 // ============================================================================
 export const SUPABASE_URL = 'https://hzfmqxavtwhdmtujxyfg.supabase.co';
 export const SUPABASE_ANON_KEY = 'sb_publishable_98X0UAE_amstY2DhHYcM5w_NDdDaTju';
-export const EMAILJS_PUBLIC_KEY = '';
-export const EMAILJS_SERVICE_ID = '';
-export const EMAILJS_TEMPLATE_ID = '';
+export const EMAILJS_PUBLIC_KEY = '6i6PPCDdD4LlaV73D';
+export const EMAILJS_SERVICE_ID = 'service_p2diqcb';
+export const EMAILJS_TEMPLATE_ID = 'template_0jcqaaj';
