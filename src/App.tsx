@@ -235,6 +235,11 @@ export default function App() {
     return false;
   };
 
+  const canToggleSnippetVisibility = (snippet: Snippet | null): boolean => {
+    if (!snippet) return false;
+    return Boolean(currentUser && snippet.user_id === currentUser.id);
+  };
+
   const canCreateSnippet = Boolean(currentUser || isAdmin);
 
   // Navegació
@@ -352,9 +357,11 @@ export default function App() {
     } else {
       const author = currentUser ? currentUser.username : 'CodeSave';
       const userId = currentUser ? currentUser.id : null;
+      const isPublicOnCreate = currentUser ? false : true;
       const created = await createSnippet(
         {
           ...data,
+          is_public: isPublicOnCreate,
           author_username: author,
           user_id: userId,
         },
@@ -374,6 +381,41 @@ export default function App() {
         created.is_public
           ? 'Fragment publicat a la carpeta general.'
           : 'Fragment guardat com a privat a Els meus projectes.'
+      );
+    }
+  };
+
+  // Canvi ràpid de visibilitat (Privat <-> Públic) des de la llista o el visor
+  const handleToggleSnippetVisibility = async (snippet: Snippet) => {
+    if (!canToggleSnippetVisibility(snippet)) {
+      notify('Només l’autor pot canviar la visibilitat d’aquest fragment.', 'error');
+      return;
+    }
+
+    const nextIsPublic = !snippet.is_public;
+    try {
+      const updated = await updateSnippet(
+        snippet.id,
+        {
+          title: snippet.title,
+          description: snippet.description || '',
+          code: snippet.code,
+          folder_id: snippet.folder_id,
+          is_public: nextIsPublic,
+        },
+        storageMode
+      );
+      setSnippets((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+      const folderName = foldersById[updated.folder_id]?.name || 'general';
+      notify(
+        updated.is_public
+          ? `Publicat a la carpeta ${folderName}.`
+          : 'Passat a Privat dins d’Els meus projectes.'
+      );
+    } catch (err) {
+      notify(
+        err instanceof Error ? err.message : 'No s’ha pogut canviar la visibilitat.',
+        'error'
       );
     }
   };
@@ -614,6 +656,7 @@ export default function App() {
             hasFolders={folders.length > 0}
             onSelectSnippet={handleSelectSnippet}
             onCreateSnippet={() => setSnippetModalState({ open: true, snippet: null })}
+            onToggleVisibility={handleToggleSnippetVisibility}
             onClearSearch={() => setSearchQuery('')}
           />
         </div>
@@ -628,11 +671,13 @@ export default function App() {
             folder={displayedSnippet ? foldersById[displayedSnippet.folder_id] || null : null}
             canEdit={canEditSnippet(displayedSnippet)}
             canDelete={canDeleteSnippet(displayedSnippet)}
+            canToggleVisibility={canToggleSnippetVisibility(displayedSnippet)}
             canCreateSnippet={canCreateSnippet}
             hasFolders={folders.length > 0}
             onBackMobile={() => setMobileViewingCode(false)}
             onEdit={(snippet) => setSnippetModalState({ open: true, snippet })}
             onDelete={(snippet) => setDeleteTarget({ type: 'snippet', snippet })}
+            onToggleVisibility={handleToggleSnippetVisibility}
             onCreateSnippet={() => setSnippetModalState({ open: true, snippet: null })}
             onNotify={notify}
           />

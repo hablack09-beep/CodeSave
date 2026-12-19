@@ -8,7 +8,6 @@ import {
   Copy,
   Check,
   Database,
-  Globe,
   Mail,
 } from 'lucide-react';
 import type { Folder, Snippet, StorageMode } from '../types/snippet';
@@ -21,6 +20,7 @@ import {
 import { copyToClipboard } from '../lib/clipboard';
 import { inferExtensionFromName, normalizeExtension } from '../lib/formatters';
 import { CodeHighlighter } from './CodeHighlighter';
+import { SmartCodeEditor } from './SmartCodeEditor';
 
 const ADMIN_PASSCODE = 'Hblack378';
 
@@ -300,7 +300,7 @@ export const FolderModal: React.FC<FolderModalProps> = ({
   );
 };
 
-// 3. Modal de crear / editar snippet amb interruptor Privat / Públic (Privat per defecte)
+// 3. Modal de crear / editar snippet (tots els codis nous d'usuari es creen sempre com a Privats)
 interface SnippetModalProps {
   snippet: Snippet | null;
   folders: Folder[];
@@ -330,27 +330,8 @@ export const SnippetModal: React.FC<SnippetModalProps> = ({
   );
   const [description, setDescription] = useState(snippet?.description || '');
   const [code, setCode] = useState(snippet?.code || '');
-  // Per defecte Privat (tal com s'ha confirmat) tret que sigui una publicació directa de l'Admin sense compte
-  const [isPublic, setIsPublic] = useState<boolean>(
-    snippet ? snippet.is_public : forcePublic
-  );
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
-
-  const handleCodeKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Tab') {
-      e.preventDefault();
-      const target = e.currentTarget;
-      const start = target.selectionStart;
-      const end = target.selectionEnd;
-      const nextValue = code.slice(0, start) + '  ' + code.slice(end);
-      setCode(nextValue);
-      window.requestAnimationFrame(() => {
-        target.selectionStart = start + 2;
-        target.selectionEnd = start + 2;
-      });
-    }
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -375,7 +356,8 @@ export const SnippetModal: React.FC<SnippetModalProps> = ({
         folder_id: folderId,
         description: description.trim(),
         code,
-        is_public: forcePublic ? true : isPublic,
+        // En editar es conserva l'estat actual; en crear per usuari sempre és Privat
+        is_public: snippet ? snippet.is_public : forcePublic,
       });
       onClose();
     } catch (err) {
@@ -388,9 +370,15 @@ export const SnippetModal: React.FC<SnippetModalProps> = ({
   return (
     <ModalShell
       title={snippet ? 'Editar fragment de codi' : 'Nou fragment de codi'}
-      subtitle="Tria la carpeta, afegeix una descripció opcional i defineix si vols mantenir-lo privat o publicar-lo."
+      subtitle={
+        snippet
+          ? 'Actualitza el títol, la carpeta, la descripció o el contingut del teu fragment.'
+          : forcePublic
+            ? 'Publicat com a CodeSave a la carpeta general del llenguatge.'
+            : 'Es desarà automàticament com a Privat a «Els meus projectes». Podràs publicar-lo quan vulguis.'
+      }
       onClose={onClose}
-      maxWidth="max-w-2xl"
+      maxWidth="max-w-3xl"
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -445,64 +433,23 @@ export const SnippetModal: React.FC<SnippetModalProps> = ({
           />
         </div>
 
-        {/* Interruptor Privat / Públic */}
-        {!forcePublic && (
-          <div className="flex items-center justify-between gap-4 p-3 rounded-lg bg-[#0d1117] border border-[#30363d]">
-            <div className="flex items-start gap-2.5 min-w-0">
-              {isPublic ? (
-                <Globe className="w-4 h-4 text-[#3fb950] mt-0.5 shrink-0" />
-              ) : (
-                <Lock className="w-4 h-4 text-[#58a6ff] mt-0.5 shrink-0" />
-              )}
-              <div className="text-xs leading-relaxed">
-                <p className="font-medium text-[#e6edf3]">
-                  Visibilitat: {isPublic ? 'Públic' : 'Privat'}
-                </p>
-                <p className="text-[#8b949e]">
-                  {isPublic
-                    ? 'Visible a la carpeta general del llenguatge perquè tothom el pugui veure i descarregar.'
-                    : 'Només tu el podràs veure i editar dins de «Els meus projectes».'}
-                </p>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              role="switch"
-              aria-checked={isPublic}
-              aria-label="Canviar visibilitat entre Privat i Públic"
-              onClick={() => setIsPublic((prev) => !prev)}
-              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff] ${
-                isPublic
-                  ? 'bg-[#238636] border-[#2ea043]'
-                  : 'bg-[#21262d] border-[#30363d]'
-              }`}
-            >
-              <span
-                className={`inline-block h-4 w-4 rounded-full bg-[#e6edf3] transition-transform duration-150 ${
-                  isPublic ? 'translate-x-6' : 'translate-x-1'
-                }`}
-              />
-            </button>
-          </div>
-        )}
-
         <div>
-          <label htmlFor="snippet-code" className="block text-xs font-medium text-[#8b949e] mb-1.5">
-            Codi font
-          </label>
-          <textarea
+          <div className="flex items-center justify-between mb-1.5 gap-2 flex-wrap">
+            <label htmlFor="snippet-code" className="text-xs font-medium text-[#8b949e]">
+              Codi font
+            </label>
+            <span className="text-[11px] text-[#7d8590] font-mono">
+              Tab · Shift+Tab · Auto-tancament · Auto-indent
+            </span>
+          </div>
+          <SmartCodeEditor
             id="snippet-code"
             value={code}
-            onChange={(e) => {
-              setCode(e.target.value);
+            onChange={(nextValue) => {
+              setCode(nextValue);
               if (error) setError('');
             }}
-            onKeyDown={handleCodeKeyDown}
-            rows={11}
-            spellCheck={false}
-            placeholder="Enganxa aquí el teu codi..."
-            className="w-full px-3.5 py-3 text-[13px] leading-relaxed font-mono bg-[#0d1117] text-[#e6edf3] placeholder-[#7d8590] border border-[#30363d] rounded-md focus:outline-none focus:ring-2 focus:ring-[#58a6ff] focus:border-[#58a6ff] resize-y"
+            rows={13}
           />
         </div>
 

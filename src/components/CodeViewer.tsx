@@ -9,6 +9,8 @@ import {
   ArrowLeft,
   Code2,
   Plus,
+  Globe,
+  Lock,
 } from 'lucide-react';
 import type { Folder, Snippet } from '../types/snippet';
 import { copyToClipboard } from '../lib/clipboard';
@@ -26,11 +28,13 @@ interface CodeViewerProps {
   folder: Folder | null;
   canEdit: boolean;
   canDelete: boolean;
+  canToggleVisibility: boolean;
   canCreateSnippet: boolean;
   hasFolders: boolean;
   onBackMobile: () => void;
   onEdit: (snippet: Snippet) => void;
   onDelete: (snippet: Snippet) => void;
+  onToggleVisibility: (snippet: Snippet) => void;
   onCreateSnippet: () => void;
   onNotify: (text: string, tone?: 'success' | 'error') => void;
 }
@@ -40,11 +44,13 @@ export const CodeViewer: React.FC<CodeViewerProps> = ({
   folder,
   canEdit,
   canDelete,
+  canToggleVisibility,
   canCreateSnippet,
   hasFolders,
   onBackMobile,
   onEdit,
   onDelete,
+  onToggleVisibility,
   onCreateSnippet,
   onNotify,
 }) => {
@@ -160,6 +166,35 @@ export const CodeViewer: React.FC<CodeViewerProps> = ({
               <WrapText className="w-3.5 h-3.5" />
               <span className="hidden xl:inline">Ajustar línies</span>
             </button>
+
+            {canToggleVisibility && (
+              <button
+                type="button"
+                onClick={() => onToggleVisibility(snippet)}
+                title={
+                  snippet.is_public
+                    ? 'Convertir aquest codi en privat'
+                    : 'Publicar aquest codi a la carpeta general'
+                }
+                className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff] ${
+                  snippet.is_public
+                    ? 'text-[#e6edf3] bg-[#21262d] hover:bg-[#30363d] border-[#30363d]'
+                    : 'text-[#58a6ff] bg-[#21262d] hover:bg-[#1f6feb]/20 border-[#58a6ff]/40'
+                }`}
+              >
+                {snippet.is_public ? (
+                  <>
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>Fer privat</span>
+                  </>
+                ) : (
+                  <>
+                    <Globe className="w-3.5 h-3.5" />
+                    <span>Publicar</span>
+                  </>
+                )}
+              </button>
+            )}
 
             {canEdit && (
               <button
