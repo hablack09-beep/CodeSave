@@ -60,11 +60,25 @@ export const SnippetList: React.FC<SnippetListProps> = ({
 
   const hasActiveFilter = Boolean(searchQuery.trim() || selectedLanguageFilter);
 
-  const handleDragStart = (e: React.DragEvent, snippetId: string) => {
+  const handleDragStart = (
+    e: React.DragEvent<HTMLElement>,
+    snippetId: string
+  ) => {
+    e.stopPropagation();
     setDraggingId(snippetId);
     e.dataTransfer.setData('text/x-codesave-snippet', snippetId);
     e.dataTransfer.setData('text/plain', snippetId);
     e.dataTransfer.effectAllowed = 'move';
+
+    // Mostra una previsualització neta de la targeta sencera en arrossegar des de la nansa ⋮⋮
+    const cardEl = e.currentTarget.closest('[data-snippet-card="true"]') as HTMLElement | null;
+    if (cardEl && typeof e.dataTransfer.setDragImage === 'function') {
+      try {
+        e.dataTransfer.setDragImage(cardEl, 24, 24);
+      } catch {
+        // Ignora si el navegador no suporta setDragImage
+      }
+    }
   };
 
   const handleDragEnd = () => {
@@ -215,29 +229,42 @@ export const SnippetList: React.FC<SnippetListProps> = ({
               <div
                 key={snippet.id}
                 role="listitem"
-                draggable={isDraggable}
-                onDragStart={isDraggable ? (e) => handleDragStart(e, snippet.id) : undefined}
-                onDragEnd={isDraggable ? handleDragEnd : undefined}
-                className={`px-4 py-3.5 transition-all duration-150 ${
+                data-snippet-card="true"
+                tabIndex={0}
+                aria-current={isSelected ? 'true' : undefined}
+                onClick={() => onSelectSnippet(snippet.id)}
+                onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return;
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onSelectSnippet(snippet.id);
+                  }
+                }}
+                className={`px-4 py-3.5 cursor-pointer transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#58a6ff] ${
                   isDragging
                     ? 'opacity-45 bg-[#1f6feb]/10'
                     : isSelected
                       ? 'bg-[#161b22]'
                       : 'bg-transparent hover:bg-[#161b22]/55'
-                } ${isDraggable ? 'cursor-grab active:cursor-grabbing' : ''}`}
+                }`}
               >
                 <div className="flex items-start gap-2">
                   {isDraggable && (
-                    <GripVertical
-                      className="w-3.5 h-3.5 mt-1 text-[#7d8590]/70 shrink-0"
-                      aria-hidden="true"
-                    />
+                    <div
+                      draggable
+                      onDragStart={(e) => handleDragStart(e, snippet.id)}
+                      onDragEnd={handleDragEnd}
+                      onClick={(e) => e.stopPropagation()}
+                      onKeyDown={(e) => e.stopPropagation()}
+                      title="Arrossega per moure aquest codi a una carpeta"
+                      aria-label={`Arrossegar ${snippet.title} per moure’l de carpeta`}
+                      className="p-1.5 -ml-1.5 -mt-0.5 rounded text-[#7d8590] hover:text-[#e6edf3] hover:bg-[#21262d] cursor-grab active:cursor-grabbing shrink-0 select-none transition-colors"
+                    >
+                      <GripVertical className="w-3.5 h-3.5 pointer-events-none" aria-hidden="true" />
+                    </div>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => onSelectSnippet(snippet.id)}
-                    className="flex-1 min-w-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff] rounded"
-                  >
+
+                  <div className="flex-1 min-w-0">
                     <h3
                       className={`text-sm font-medium leading-snug truncate ${
                         isSelected ? 'text-[#58a6ff]' : 'text-[#e6edf3]'
@@ -251,74 +278,74 @@ export const SnippetList: React.FC<SnippetListProps> = ({
                         {snippet.description}
                       </p>
                     )}
-                  </button>
-                </div>
 
-                <div className="mt-2.5 flex items-center justify-between gap-2">
-                  <div className="flex items-center flex-wrap gap-x-1.5 gap-y-0.5 text-xs text-[#7d8590] min-w-0">
-                    {viewMode === 'my-projects' ? (
-                      <span className={snippet.is_public ? 'text-[#3fb950]' : 'text-[#8b949e]'}>
-                        {snippet.is_public ? 'Públic' : 'Privat'}
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onOpenAuthorProfile(snippet.author_username);
-                        }}
-                        className="inline-flex items-center gap-1 hover:text-[#58a6ff] transition-colors truncate"
-                        title={`Veure perfil públic de ${snippet.author_username}`}
-                      >
-                        <UserIcon className="w-3 h-3 shrink-0" />
-                        <span className="truncate">{snippet.author_username}</span>
-                      </button>
-                    )}
-                    <span aria-hidden="true">·</span>
-                    <span className="text-[#8b949e] shrink-0">{snippet.language}</span>
-                    {viewMode === 'my-projects' && (
-                      <>
+                    <div className="mt-2.5 flex items-center justify-between gap-2">
+                      <div className="flex items-center flex-wrap gap-x-1.5 gap-y-0.5 text-xs text-[#7d8590] min-w-0">
+                        {viewMode === 'my-projects' ? (
+                          <span className={snippet.is_public ? 'text-[#3fb950]' : 'text-[#8b949e]'}>
+                            {snippet.is_public ? 'Públic' : 'Privat'}
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenAuthorProfile(snippet.author_username);
+                            }}
+                            className="inline-flex items-center gap-1 hover:text-[#58a6ff] transition-colors truncate"
+                            title={`Veure perfil públic de ${snippet.author_username}`}
+                          >
+                            <UserIcon className="w-3 h-3 shrink-0" />
+                            <span className="truncate">{snippet.author_username}</span>
+                          </button>
+                        )}
                         <span aria-hidden="true">·</span>
-                        <span className="truncate">{folderName}</span>
-                      </>
-                    )}
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono tabular-nums whitespace-nowrap shrink-0">
-                      {formatShortDate(snippet.created_at)}
-                    </span>
-                  </div>
+                        <span className="text-[#8b949e] shrink-0">{snippet.language}</span>
+                        {viewMode === 'my-projects' && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="truncate">{folderName}</span>
+                          </>
+                        )}
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono tabular-nums whitespace-nowrap shrink-0">
+                          {formatShortDate(snippet.created_at)}
+                        </span>
+                      </div>
 
-                  {viewMode === 'my-projects' && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onToggleVisibility(snippet);
-                      }}
-                      title={
-                        snippet.is_public
-                          ? 'Fer aquest codi privat'
-                          : 'Publicar aquest codi'
-                      }
-                      className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff] ${
-                        snippet.is_public
-                          ? 'text-[#8b949e] hover:text-[#e6edf3] bg-[#0d1117] hover:bg-[#21262d] border-[#30363d]'
-                          : 'text-[#58a6ff] hover:text-[#e6edf3] bg-[#0d1117] hover:bg-[#1f6feb]/25 border-[#30363d] hover:border-[#58a6ff]/50'
-                      }`}
-                    >
-                      {snippet.is_public ? (
-                        <>
-                          <Lock className="w-3 h-3" />
-                          <span>Fer privat</span>
-                        </>
-                      ) : (
-                        <>
-                          <Globe className="w-3 h-3" />
-                          <span>Publicar</span>
-                        </>
+                      {viewMode === 'my-projects' && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleVisibility(snippet);
+                          }}
+                          title={
+                            snippet.is_public
+                              ? 'Fer aquest codi privat'
+                              : 'Publicar aquest codi'
+                          }
+                          className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff] ${
+                            snippet.is_public
+                              ? 'text-[#8b949e] hover:text-[#e6edf3] bg-[#0d1117] hover:bg-[#21262d] border-[#30363d]'
+                              : 'text-[#58a6ff] hover:text-[#e6edf3] bg-[#0d1117] hover:bg-[#1f6feb]/25 border-[#30363d] hover:border-[#58a6ff]/50'
+                          }`}
+                        >
+                          {snippet.is_public ? (
+                            <>
+                              <Lock className="w-3 h-3" />
+                              <span>Fer privat</span>
+                            </>
+                          ) : (
+                            <>
+                              <Globe className="w-3 h-3" />
+                              <span>Publicar</span>
+                            </>
+                          )}
+                        </button>
                       )}
-                    </button>
-                  )}
+                    </div>
+                  </div>
                 </div>
               </div>
             );
