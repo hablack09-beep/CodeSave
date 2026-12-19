@@ -66,6 +66,22 @@ export function getSupabaseClient(): SupabaseClientInstance | null {
   return null;
 }
 
+export async function waitForSupabaseClient(
+  timeoutMs = 3000
+): Promise<SupabaseClientInstance | null> {
+  const immediate = getSupabaseClient();
+  if (immediate) return immediate;
+
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < timeoutMs) {
+    await new Promise((resolve) => window.setTimeout(resolve, 100));
+    const client = getSupabaseClient();
+    if (client) return client;
+  }
+
+  return null;
+}
+
 export async function sendSupportEmailViaEmailJs(
   username: string,
   message: string
@@ -195,12 +211,11 @@ on conflict (name) do update
 
 // ============================================================================
 // CONFIGURACIÓ DE SUPABASE I EMAILJS
-// Enganxa aquí les teves claus reals. Mentre estiguin buides, l'aplicació
-// funciona automàticament amb localStorage sense errors i desa els missatges
-// del formulari de contacte en local perquè els puguis revisar al panell Admin.
+// Credencials connectades al projecte real de Supabase.
+// Per a EmailJS, enganxa les teves claus reals quan vulguis enviar correus.
 // ============================================================================
-export const SUPABASE_URL = '';
-export const SUPABASE_ANON_KEY = '';
+export const SUPABASE_URL = 'https://hzfmqxavtwhdmtujxyfg.supabase.co';
+export const SUPABASE_ANON_KEY = 'sb_publishable_98X0UAE_amstY2DhHYcM5w_NDdDaTju';
 export const EMAILJS_PUBLIC_KEY = '';
 export const EMAILJS_SERVICE_ID = '';
 export const EMAILJS_TEMPLATE_ID = '';

@@ -8,10 +8,12 @@ import {
   AlertCircle,
   User,
   LogOut,
+  RefreshCw,
 } from 'lucide-react';
 import type { AppUser, Folder, Snippet, StorageMode, ViewMode } from './types/snippet';
 import {
   loadLibrary,
+  seedDefaultDataToSupabase,
   createFolder,
   updateFolder,
   deleteFolder,
@@ -49,8 +51,10 @@ type DeleteTarget =
 export default function App() {
   const [folders, setFolders] = useState<Folder[]>([]);
   const [snippets, setSnippets] = useState<Snippet[]>([]);
-  const [storageMode, setStorageMode] = useState<StorageMode>('local');
+  const [storageMode] = useState<StorageMode>('supabase');
   const [warningMessage, setWarningMessage] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [seedingDefaults, setSeedingDefaults] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const [viewMode, setViewMode] = useState<ViewMode>('explore');
@@ -106,31 +110,67 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => setToast(null), 3000);
   }, []);
 
-  // Carrega inicial de dades (Supabase o fallback localStorage)
-  useEffect(() => {
-    let active = true;
-    (async () => {
-      setLoading(true);
+  // Carrega directa des de Supabase (sense fallback a localStorage)
+  const fetchLibrary = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
       const data = await loadLibrary();
-      if (!active) return;
-
       setFolders(data.folders);
       setSnippets(data.snippets);
-      setStorageMode(data.mode);
       setWarningMessage(data.warning || null);
 
-      const firstPublic = data.snippets.find((s) => s.is_public);
-      if (firstPublic) {
-        setSelectedSnippetId(firstPublic.id);
-      }
+      setSelectedSnippetId((currentId) => {
+        if (currentId && data.snippets.some((s) => s.id === currentId)) {
+          return currentId;
+        }
+        const firstPublic = data.snippets.find((s) => s.is_public);
+        return firstPublic ? firstPublic.id : null;
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Error desconegut connectant amb Supabase.';
+      setLoadError(message);
+    } finally {
       setLoading(false);
-    })();
+    }
+  }, []);
 
+  useEffect(() => {
+    void fetchLibrary();
     return () => {
-      active = false;
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     };
-  }, []);
+  }, [fetchLibrary]);
+
+  const handleSeedDefaults = async () => {
+    setSeedingDefaults(true);
+    try {
+      const result = await seedDefaultDataToSupabase();
+      setFolders(result.folders);
+      setSnippets(result.snippets);
+      const firstPublic = result.snippets.find((s) => s.is_public);
+      if (firstPublic && !selectedSnippetId) {
+        setSelectedSnippetId(firstPublic.id);
+      }
+      if (result.createdFoldersCount === 0 && result.createdSnippetsCount === 0) {
+        notify('Els exemples inicials ja estan carregats a Supabase.');
+      } else {
+        notify(
+          `Carregats ${result.createdFoldersCount} carpetes i ${result.createdSnippetsCount} exemples a Supabase.`
+        );
+      }
+    } catch (err) {
+      notify(
+        err instanceof Error
+          ? err.message
+          : 'No s’han pogut carregar els exemples a Supabase.',
+        'error'
+      );
+    } finally {
+      setSeedingDefaults(false);
+    }
+  };
 
   // Drecera de teclat Ctrl+K / Cmd+K per enfocar el buscador
   useEffect(() => {
@@ -616,73 +656,118 @@ export default function App() {
         </div>
       )}
 
-      {/* Espai de treball principal de 3 panells */}
-      <div className="flex-1 flex min-h-0 overflow-hidden">
-        <Sidebar
-          folders={folders}
-          folderCounts={publicFolderCounts}
-          totalPublicCount={publicSnippets.length}
-          myProjectsCount={myProjectSnippets.length}
-          selectedFolderId={selectedFolderId}
-          viewMode={viewMode}
-          currentUser={currentUser}
-          isAdmin={isAdmin}
-          storageMode={storageMode}
-          mobileOpen={mobileMenuOpen}
-          onCloseMobile={() => setMobileMenuOpen(false)}
-          onSelectPublicFolder={handleSelectPublicFolder}
-          onSelectMyProjects={handleSelectMyProjects}
-          onCreateFolder={() => setFolderModalState({ open: true, folder: null })}
-          onEditFolder={(folder) => setFolderModalState({ open: true, folder })}
-          onDeleteFolder={(folder) => setDeleteTarget({ type: 'folder', folder })}
-          onOpenUsersPanel={() => setShowAdminUsersModal(true)}
-          onOpenSqlPanel={() => setShowSqlPanel(true)}
-        />
-
-        <div
-          className={`${
-            mobileViewingCode ? 'hidden md:flex' : 'flex'
-          } w-full md:w-auto h-full shrink-0`}
-        >
-          <SnippetList
-            snippets={filteredSnippets}
-            foldersById={foldersById}
-            activeHeading={activeHeading}
+      {/* Espai de treball principal de 3 panells o pantalla d'error de connexió */}
+      {loadError ? (
+        <main className="flex-1 flex flex-col items-center justify-center bg-[#0d1117] px-6 text-center">
+          <div className="max-w-md w-full p-6 rounded-xl bg-[#161b22] border border-[#30363d] space-y-4">
+            <AlertCircle className="w-9 h-9 text-[#f85149] mx-auto" />
+            <div>
+              <h1 className="text-base font-semibold text-[#e6edf3]">
+                No s’ha pogut connectar amb Supabase
+              </h1>
+              <p className="text-xs text-[#8b949e] mt-1.5 leading-relaxed break-words">
+                {loadError}
+              </p>
+            </div>
+            <p className="text-xs text-[#7d8590] leading-relaxed">
+              No s’ha desat cap dada en local. Comprova la connexió, que les taules{' '}
+              <code className="font-mono text-[#e6edf3]">users</code>,{' '}
+              <code className="font-mono text-[#e6edf3]">folders</code> i{' '}
+              <code className="font-mono text-[#e6edf3]">snippets</code> existeixin i les polítiques RLS.
+            </p>
+            <div className="flex items-center justify-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => void fetchLibrary()}
+                disabled={loading}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#1f6feb] hover:bg-[#388bfd] disabled:opacity-50 rounded-md transition-colors"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+                <span>{loading ? 'Connectant...' : 'Reintentar'}</span>
+              </button>
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setShowSqlPanel(true)}
+                  className="px-4 py-2 text-xs font-medium text-[#e6edf3] bg-[#21262d] hover:bg-[#30363d] border border-[#30363d] rounded-md transition-colors"
+                >
+                  Veure SQL
+                </button>
+              )}
+            </div>
+          </div>
+        </main>
+      ) : (
+        <div className="flex-1 flex min-h-0 overflow-hidden">
+          <Sidebar
+            folders={folders}
+            folderCounts={publicFolderCounts}
+            totalPublicCount={publicSnippets.length}
+            myProjectsCount={myProjectSnippets.length}
+            selectedFolderId={selectedFolderId}
             viewMode={viewMode}
-            searchQuery={searchQuery}
-            selectedSnippetId={displayedSnippet?.id || null}
-            canCreateSnippet={canCreateSnippet}
-            loading={loading}
-            hasFolders={folders.length > 0}
-            onSelectSnippet={handleSelectSnippet}
-            onCreateSnippet={() => setSnippetModalState({ open: true, snippet: null })}
-            onToggleVisibility={handleToggleSnippetVisibility}
-            onClearSearch={() => setSearchQuery('')}
+            currentUser={currentUser}
+            isAdmin={isAdmin}
+            storageMode={storageMode}
+            showSeedButton={folders.length === 0 || snippets.length === 0}
+            seedingDefaults={seedingDefaults}
+            mobileOpen={mobileMenuOpen}
+            onCloseMobile={() => setMobileMenuOpen(false)}
+            onSelectPublicFolder={handleSelectPublicFolder}
+            onSelectMyProjects={handleSelectMyProjects}
+            onCreateFolder={() => setFolderModalState({ open: true, folder: null })}
+            onEditFolder={(folder) => setFolderModalState({ open: true, folder })}
+            onDeleteFolder={(folder) => setDeleteTarget({ type: 'folder', folder })}
+            onSeedDefaults={() => void handleSeedDefaults()}
+            onOpenUsersPanel={() => setShowAdminUsersModal(true)}
+            onOpenSqlPanel={() => setShowSqlPanel(true)}
           />
-        </div>
 
-        <div
-          className={`${
-            mobileViewingCode ? 'flex' : 'hidden md:flex'
-          } flex-1 min-w-0 h-full`}
-        >
-          <CodeViewer
-            snippet={displayedSnippet}
-            folder={displayedSnippet ? foldersById[displayedSnippet.folder_id] || null : null}
-            canEdit={canEditSnippet(displayedSnippet)}
-            canDelete={canDeleteSnippet(displayedSnippet)}
-            canToggleVisibility={canToggleSnippetVisibility(displayedSnippet)}
-            canCreateSnippet={canCreateSnippet}
-            hasFolders={folders.length > 0}
-            onBackMobile={() => setMobileViewingCode(false)}
-            onEdit={(snippet) => setSnippetModalState({ open: true, snippet })}
-            onDelete={(snippet) => setDeleteTarget({ type: 'snippet', snippet })}
-            onToggleVisibility={handleToggleSnippetVisibility}
-            onCreateSnippet={() => setSnippetModalState({ open: true, snippet: null })}
-            onNotify={notify}
-          />
+          <div
+            className={`${
+              mobileViewingCode ? 'hidden md:flex' : 'flex'
+            } w-full md:w-auto h-full shrink-0`}
+          >
+            <SnippetList
+              snippets={filteredSnippets}
+              foldersById={foldersById}
+              activeHeading={activeHeading}
+              viewMode={viewMode}
+              searchQuery={searchQuery}
+              selectedSnippetId={displayedSnippet?.id || null}
+              canCreateSnippet={canCreateSnippet}
+              loading={loading}
+              hasFolders={folders.length > 0}
+              onSelectSnippet={handleSelectSnippet}
+              onCreateSnippet={() => setSnippetModalState({ open: true, snippet: null })}
+              onToggleVisibility={handleToggleSnippetVisibility}
+              onClearSearch={() => setSearchQuery('')}
+            />
+          </div>
+
+          <div
+            className={`${
+              mobileViewingCode ? 'flex' : 'hidden md:flex'
+            } flex-1 min-w-0 h-full`}
+          >
+            <CodeViewer
+              snippet={displayedSnippet}
+              folder={displayedSnippet ? foldersById[displayedSnippet.folder_id] || null : null}
+              canEdit={canEditSnippet(displayedSnippet)}
+              canDelete={canDeleteSnippet(displayedSnippet)}
+              canToggleVisibility={canToggleSnippetVisibility(displayedSnippet)}
+              canCreateSnippet={canCreateSnippet}
+              hasFolders={folders.length > 0}
+              onBackMobile={() => setMobileViewingCode(false)}
+              onEdit={(snippet) => setSnippetModalState({ open: true, snippet })}
+              onDelete={(snippet) => setDeleteTarget({ type: 'snippet', snippet })}
+              onToggleVisibility={handleToggleSnippetVisibility}
+              onCreateSnippet={() => setSnippetModalState({ open: true, snippet: null })}
+              onNotify={notify}
+            />
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Modals */}
       {showAuthModal && (

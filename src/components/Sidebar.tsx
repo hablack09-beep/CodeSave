@@ -9,6 +9,7 @@ import {
   Trash2,
   Database,
   Users,
+  DownloadCloud,
   X,
 } from 'lucide-react';
 import type { AppUser, Folder, StorageMode, ViewMode } from '../types/snippet';
@@ -23,6 +24,8 @@ interface SidebarProps {
   currentUser: AppUser | null;
   isAdmin: boolean;
   storageMode: StorageMode;
+  showSeedButton: boolean;
+  seedingDefaults: boolean;
   mobileOpen: boolean;
   onCloseMobile: () => void;
   onSelectPublicFolder: (folderId: string | null) => void;
@@ -30,6 +33,7 @@ interface SidebarProps {
   onCreateFolder: () => void;
   onEditFolder: (folder: Folder) => void;
   onDeleteFolder: (folder: Folder) => void;
+  onSeedDefaults: () => void;
   onOpenUsersPanel: () => void;
   onOpenSqlPanel: () => void;
 }
@@ -43,7 +47,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   viewMode,
   currentUser,
   isAdmin,
-  storageMode,
+  showSeedButton,
+  seedingDefaults,
   mobileOpen,
   onCloseMobile,
   onSelectPublicFolder,
@@ -51,6 +56,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onCreateFolder,
   onEditFolder,
   onDeleteFolder,
+  onSeedDefaults,
   onOpenUsersPanel,
   onOpenSqlPanel,
 }) => {
@@ -240,6 +246,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div className="px-3 py-3 border-t border-[#21262d] space-y-2 shrink-0">
         {isAdmin && (
           <>
+            {showSeedButton && (
+              <button
+                type="button"
+                disabled={seedingDefaults}
+                onClick={onSeedDefaults}
+                className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-white bg-[#238636] hover:bg-[#2ea043] disabled:opacity-50 rounded-md transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff]"
+              >
+                <DownloadCloud className="w-3.5 h-3.5" />
+                <span>{seedingDefaults ? 'Carregant...' : 'Carregar exemples'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onOpenUsersPanel}
@@ -260,9 +277,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         )}
         <div className="flex items-center justify-between px-1 text-xs text-[#7d8590]">
           <span>Base de dades</span>
-          <span className="font-medium text-[#8b949e]">
-            {storageMode === 'supabase' ? 'Supabase' : 'LocalStorage'}
-          </span>
+          <span className="font-medium text-[#3fb950]">Supabase</span>
         </div>
       </div>
     </div>
