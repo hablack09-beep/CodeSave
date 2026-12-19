@@ -1,0 +1,6 @@
+{
+  "name": "Codeteca",
+  "description": "Gestor modern de fragments de codi per llenguatges amb ressaltat de sintaxi, Mode Admin i connexió Supabase.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

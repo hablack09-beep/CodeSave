@@ -1,0 +1,231 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Copy,
+  Check,
+  Download,
+  Pencil,
+  Trash2,
+  WrapText,
+  ArrowLeft,
+  Code2,
+  Plus,
+} from 'lucide-react';
+import type { Folder, Snippet } from '../types/snippet';
+import { copyToClipboard } from '../lib/clipboard';
+import {
+  countLines,
+  detectLanguage,
+  downloadSnippetFile,
+  formatShortDate,
+  inferExtensionFromName,
+} from '../lib/formatters';
+import { CodeHighlighter } from './CodeHighlighter';
+
+interface CodeViewerProps {
+  snippet: Snippet | null;
+  folder: Folder | null;
+  canEdit: boolean;
+  canDelete: boolean;
+  canCreateSnippet: boolean;
+  hasFolders: boolean;
+  onBackMobile: () => void;
+  onEdit: (snippet: Snippet) => void;
+  onDelete: (snippet: Snippet) => void;
+  onCreateSnippet: () => void;
+  onNotify: (text: string, tone?: 'success' | 'error') => void;
+}
+
+export const CodeViewer: React.FC<CodeViewerProps> = ({
+  snippet,
+  folder,
+  canEdit,
+  canDelete,
+  canCreateSnippet,
+  hasFolders,
+  onBackMobile,
+  onEdit,
+  onDelete,
+  onCreateSnippet,
+  onNotify,
+}) => {
+  const [copied, setCopied] = useState(false);
+  const [wrapLines, setWrapLines] = useState(false);
+
+  useEffect(() => {
+    setCopied(false);
+  }, [snippet?.id]);
+
+  if (!snippet) {
+    return (
+      <main className="flex-1 flex flex-col items-center justify-center bg-[#0d1117] px-6 text-center h-full">
+        <Code2 className="w-10 h-10 text-[#7d8590] mb-4" />
+        <h2 className="text-base font-semibold text-[#e6edf3]">
+          Selecciona un fragment de codi
+        </h2>
+        <p className="text-sm text-[#8b949e] mt-1.5 max-w-sm leading-relaxed">
+          Explora les carpetes de l’esquerra o utilitza el cercador superior per trobar, copiar o descarregar qualsevol snippet.
+        </p>
+        {canCreateSnippet && hasFolders && (
+          <button
+            type="button"
+            onClick={onCreateSnippet}
+            className="mt-5 inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-[#238636] hover:bg-[#2ea043] rounded-md transition-colors"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Nou Codi</span>
+          </button>
+        )}
+      </main>
+    );
+  }
+
+  const languageName = folder?.name || 'Text pla';
+  const fileExtension = folder?.extension || inferExtensionFromName(languageName);
+  const language = detectLanguage(languageName);
+  const lineCount = countLines(snippet.code);
+
+  const handleCopy = async () => {
+    const ok = await copyToClipboard(snippet.code);
+    if (ok) {
+      setCopied(true);
+      onNotify('Codi copiat al porta-retalls.');
+      window.setTimeout(() => setCopied(false), 2000);
+    } else {
+      onNotify('No s’ha pogut copiar automàticament. Selecciona el text i prem Ctrl+C.', 'error');
+    }
+  };
+
+  const handleDownload = () => {
+    const filename = downloadSnippetFile(snippet.title, snippet.code, fileExtension);
+    onNotify(`Fitxer descarregat: ${filename}`);
+  };
+
+  return (
+    <main className="flex-1 flex flex-col bg-[#0d1117] min-w-0 h-full overflow-hidden">
+      {/* Capçalera del fragment */}
+      <div className="px-4 sm:px-6 py-4 border-b border-[#30363d] bg-[#161b22]/70 shrink-0">
+        <div className="flex items-start justify-between gap-4 flex-wrap">
+          <div className="min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={onBackMobile}
+              className="md:hidden inline-flex items-center gap-1.5 text-xs font-medium text-[#58a6ff] mb-2.5 hover:underline"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Tornar a la llista</span>
+            </button>
+
+            <h1 className="text-lg sm:text-xl font-semibold text-[#e6edf3] tracking-tight break-words">
+              {snippet.title}
+            </h1>
+
+            {snippet.description && (
+              <p className="mt-1 text-sm text-[#8b949e] max-w-2xl leading-relaxed">
+                {snippet.description}
+              </p>
+            )}
+
+            <div className="mt-2.5 flex items-center flex-wrap gap-x-2 gap-y-1 text-xs text-[#7d8590]">
+              <span className="font-medium text-[#e6edf3]">
+                {snippet.is_public ? `Creat per: ${snippet.author_username}` : 'Privat'}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="text-[#8b949e]">
+                {languageName} ({fileExtension})
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono tabular-nums">
+                {lineCount} {lineCount === 1 ? 'línia' : 'línies'}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono tabular-nums">
+                {formatShortDate(snippet.created_at)}
+              </span>
+            </div>
+          </div>
+
+          {/* Botons d'acció */}
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setWrapLines((prev) => !prev)}
+              aria-pressed={wrapLines}
+              title={wrapLines ? 'Desactivar ajust de línia' : 'Activar ajust de línia'}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff] ${
+                wrapLines
+                  ? 'bg-[#21262d] border-[#58a6ff]/60 text-[#58a6ff]'
+                  : 'bg-[#161b22] border-[#30363d] text-[#8b949e] hover:text-[#e6edf3] hover:bg-[#21262d]'
+              }`}
+            >
+              <WrapText className="w-3.5 h-3.5" />
+              <span className="hidden xl:inline">Ajustar línies</span>
+            </button>
+
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => onEdit(snippet)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#e6edf3] bg-[#21262d] hover:bg-[#30363d] border border-[#30363d] rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff]"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                <span>Editar</span>
+              </button>
+            )}
+
+            {canDelete && (
+              <button
+                type="button"
+                onClick={() => onDelete(snippet)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#f85149] bg-[#21262d] hover:bg-[#f85149]/15 border border-[#30363d] hover:border-[#f85149]/40 rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f85149]"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Eliminar</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={handleDownload}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#e6edf3] bg-[#21262d] hover:bg-[#30363d] border border-[#30363d] rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff]"
+              title={`Descarregar amb extensió ${fileExtension}`}
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Descarregar</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleCopy}
+              className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-md transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff] ${
+                copied
+                  ? 'bg-[#238636] text-white'
+                  : 'bg-[#1f6feb] hover:bg-[#388bfd] text-white'
+              }`}
+            >
+              {copied ? (
+                <>
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Copiat!</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Copiar codi</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Superfície de codi */}
+      <div className="flex-1 overflow-auto bg-[#0d1117] py-4">
+        <CodeHighlighter
+          code={snippet.code}
+          language={language}
+          wrapLines={wrapLines}
+        />
+      </div>
+    </main>
+  );
+};
