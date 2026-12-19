@@ -3,11 +3,13 @@ import type {
   AppUser,
   Folder,
   LibraryData,
+  ProjectFile,
   Snippet,
   StorageMode,
   StoredUser,
   SupportMessage,
 } from '../types/snippet';
+import { parseStoredProjectCode, serializeProjectCode } from './projectFiles';
 import { hashPassword, verifyPassword } from './crypto';
 import {
   getExtensionForLanguage,
@@ -50,13 +52,17 @@ function normalizeSnippet(
     rawAuthor === 'Codeteca' && (raw.user_id ?? null) === null ? 'CodeSave' : rawAuthor;
   const folderId = raw.folder_id ?? null;
   const fallbackFolderName = folderId ? foldersById[folderId]?.name || null : null;
+  const normalizedLanguage = normalizeLanguageLabel(raw.language, fallbackFolderName);
+  const parsedProject = parseStoredProjectCode(raw.code, normalizedLanguage);
   return {
     id: raw.id,
     title: raw.title,
     description: raw.description ?? null,
-    code: raw.code,
+    code: parsedProject.mainCode,
+    main_filename: parsedProject.mainFilename,
+    extra_files: parsedProject.extraFiles,
     folder_id: folderId,
-    language: normalizeLanguageLabel(raw.language, fallbackFolderName),
+    language: normalizedLanguage,
     author_username: normalizedAuthor,
     user_id: raw.user_id ?? null,
     is_public: typeof raw.is_public === 'boolean' ? raw.is_public : false,
@@ -446,6 +452,8 @@ export interface SnippetInput {
   title: string;
   description: string;
   code: string;
+  main_filename?: string;
+  extra_files?: ProjectFile[];
   folder_id: string | null;
   language: string;
   is_public: boolean;
@@ -467,13 +475,20 @@ export async function createSnippet(
   if (!cleanTitle) throw new Error('El títol del codi és obligatori.');
   if (!input.code.trim()) throw new Error('El contingut del codi és obligatori.');
 
+  const serializedCode = serializeProjectCode(
+    input.main_filename || '',
+    input.code,
+    input.extra_files || [],
+    cleanLanguage
+  );
+
   const client = await requireSupabaseClient();
   const { data, error } = await client
     .from('snippets')
     .insert({
       title: cleanTitle,
       description: cleanDescription,
-      code: input.code,
+      code: serializedCode,
       folder_id: input.folder_id || null,
       language: cleanLanguage,
       author_username: input.author_username,
@@ -491,7 +506,10 @@ export async function createSnippet(
 
 export async function updateSnippet(
   id: string,
-  input: Pick<SnippetInput, 'title' | 'description' | 'code' | 'folder_id' | 'language' | 'is_public'>,
+  input: Pick<
+    SnippetInput,
+    'title' | 'description' | 'code' | 'main_filename' | 'extra_files' | 'folder_id' | 'language' | 'is_public'
+  >,
   _mode: StorageMode,
   foldersById: Record<string, Folder> = {}
 ): Promise<Snippet> {
@@ -504,13 +522,20 @@ export async function updateSnippet(
   if (!cleanTitle) throw new Error('El títol del codi és obligatori.');
   if (!input.code.trim()) throw new Error('El contingut del codi és obligatori.');
 
+  const serializedCode = serializeProjectCode(
+    input.main_filename || '',
+    input.code,
+    input.extra_files || [],
+    cleanLanguage
+  );
+
   const client = await requireSupabaseClient();
   const { data, error } = await client
     .from('snippets')
     .update({
       title: cleanTitle,
       description: cleanDescription,
-      code: input.code,
+      code: serializedCode,
       folder_id: input.folder_id || null,
       language: cleanLanguage,
       is_public: input.is_public,

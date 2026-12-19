@@ -27,6 +27,24 @@ export default defineConfig(() => {
           }
         },
       },
+      {
+        name: 'codesave-api-execute-dev',
+        configureServer(server) {
+          server.middlewares.use('/api/execute', (req, res) => {
+            void import('./api/execute.js')
+              .then((mod) => mod.default(req, res))
+              .catch(() => {
+                res.statusCode = 500;
+                res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                res.end(
+                  JSON.stringify({
+                    error: 'Error intern en carregar la ruta local /api/execute.',
+                  })
+                );
+              });
+          });
+        },
+      },
     ],
     // Pre-bundle pre-installed React hook libraries at boot so lazy discovery
     // with HMR disabled cannot split React across mismatched .vite/deps hashes.

@@ -13,6 +13,8 @@ import {
   Lock,
   User as UserIcon,
   Folder as FolderIcon,
+  Play,
+  FileCode2,
 } from 'lucide-react';
 import type { Folder, Snippet } from '../types/snippet';
 import { copyToClipboard } from '../lib/clipboard';
@@ -23,7 +25,13 @@ import {
   formatShortDate,
   getExtensionForLanguage,
 } from '../lib/formatters';
+import {
+  downloadNamedFile,
+  getDefaultMainFilename,
+  inferLanguageFromFilename,
+} from '../lib/projectFiles';
 import { CodeHighlighter } from './CodeHighlighter';
+import { CodeRunnerPanel } from './CodeRunnerPanel';
 
 interface CodeViewerProps {
   snippet: Snippet | null;
@@ -59,10 +67,20 @@ export const CodeViewer: React.FC<CodeViewerProps> = ({
 }) => {
   const [copied, setCopied] = useState(false);
   const [wrapLines, setWrapLines] = useState(false);
+  const [runnerOpen, setRunnerOpen] = useState(false);
+  const [runNonce, setRunNonce] = useState(0);
+  const [activeTab, setActiveTab] = useState<string>('__main__');
 
   useEffect(() => {
     setCopied(false);
+    setRunnerOpen(false);
+    setActiveTab('__main__');
   }, [snippet?.id]);
+
+  const handleExecuteClick = () => {
+    setRunnerOpen(true);
+    setRunNonce((n) => n + 1);
+  };
 
   if (!snippet) {
     return (
@@ -90,14 +108,30 @@ export const CodeViewer: React.FC<CodeViewerProps> = ({
 
   const languageName = snippet.language || 'Altres';
   const fileExtension = getExtensionForLanguage(languageName);
-  const language = detectLanguage(languageName);
-  const lineCount = countLines(snippet.code);
+  const mainFilename = snippet.main_filename || getDefaultMainFilename(languageName);
+  const extraFiles = snippet.extra_files || [];
+  const activeExtraFile =
+    activeTab === '__main__'
+      ? undefined
+      : extraFiles.find((f) => f.name === activeTab);
+
+  const activeFilename = activeExtraFile ? activeExtraFile.name : mainFilename;
+  const activeCode = activeExtraFile ? activeExtraFile.content : snippet.code;
+  const activeLanguageLabel = activeExtraFile
+    ? inferLanguageFromFilename(activeExtraFile.name, languageName)
+    : languageName;
+  const language = detectLanguage(activeLanguageLabel);
+  const lineCount = countLines(activeCode);
 
   const handleCopy = async () => {
-    const ok = await copyToClipboard(snippet.code);
+    const ok = await copyToClipboard(activeCode);
     if (ok) {
       setCopied(true);
-      onNotify('Codi copiat al porta-retalls.');
+      onNotify(
+        extraFiles.length > 0
+          ? `Fitxer ${activeFilename} copiat al porta-retalls.`
+          : 'Codi copiat al porta-retalls.'
+      );
       window.setTimeout(() => setCopied(false), 2000);
     } else {
       onNotify('No s’ha pogut copiar automàticament. Selecciona el text i prem Ctrl+C.', 'error');
@@ -105,7 +139,10 @@ export const CodeViewer: React.FC<CodeViewerProps> = ({
   };
 
   const handleDownload = () => {
-    const filename = downloadSnippetFile(snippet.title, snippet.code, fileExtension);
+    const filename =
+      extraFiles.length > 0 || snippet.main_filename !== getDefaultMainFilename(languageName)
+        ? downloadNamedFile(activeFilename, activeCode)
+        : downloadSnippetFile(snippet.title, snippet.code, fileExtension);
     onNotify(`Fitxer descarregat: ${filename}`);
   };
 
@@ -255,6 +292,16 @@ export const CodeViewer: React.FC<CodeViewerProps> = ({
 
             <button
               type="button"
+              onClick={handleExecuteClick}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#238636] hover:bg-[#2ea043] rounded-md transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3fb950]"
+              title={`Executar aquest codi (${languageName})`}
+            >
+              <Play className="w-3.5 h-3.5 fill-current" />
+              <span>Executar</span>
+            </button>
+
+            <button
+              type="button"
               onClick={handleCopy}
               className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-md transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff] ${
                 copied
@@ -278,14 +325,72 @@ export const CodeViewer: React.FC<CodeViewerProps> = ({
         </div>
       </div>
 
+      {/* Pestanyes de fitxers quan el projecte té múltiples arxius */}
+      {extraFiles.length > 0 && (
+        <div
+          role="tablist"
+          aria-label="Fitxers del projecte"
+          className="flex items-center gap-1 px-4 py-1.5 bg-[#161b22] border-b border-[#30363d] overflow-x-auto shrink-0"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={!activeExtraFile}
+            onClick={() => setActiveTab('__main__')}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-mono rounded-md border transition-colors whitespace-nowrap shrink-0 ${
+              !activeExtraFile
+                ? 'bg-[#0d1117] text-[#e6edf3] border-[#58a6ff]'
+                : 'bg-transparent text-[#8b949e] hover:text-[#e6edf3] border-transparent hover:bg-[#21262d]/60'
+            }`}
+          >
+            <FileCode2 className="w-3.5 h-3.5 text-[#58a6ff] shrink-0" />
+            <span>{mainFilename}</span>
+          </button>
+
+          {extraFiles.map((file) => {
+            const isSelected = activeExtraFile?.name === file.name;
+            return (
+              <button
+                key={file.name}
+                type="button"
+                role="tab"
+                aria-selected={isSelected}
+                onClick={() => setActiveTab(file.name)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-mono rounded-md border transition-colors whitespace-nowrap shrink-0 ${
+                  isSelected
+                    ? 'bg-[#0d1117] text-[#e6edf3] border-[#58a6ff]'
+                    : 'bg-transparent text-[#8b949e] hover:text-[#e6edf3] border-transparent hover:bg-[#21262d]/60'
+                }`}
+              >
+                <FileCode2 className="w-3.5 h-3.5 text-[#8b949e] shrink-0" />
+                <span>{file.name}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {/* Superfície de codi */}
-      <div className="flex-1 overflow-auto bg-[#0d1117] py-4">
+      <div className="flex-1 overflow-auto bg-[#0d1117] py-4 min-h-0">
         <CodeHighlighter
-          code={snippet.code}
+          code={activeCode}
           language={language}
           wrapLines={wrapLines}
         />
       </div>
+
+      {/* Panell inferior universal d'execució */}
+      {runnerOpen && (
+        <CodeRunnerPanel
+          snippetId={snippet.id}
+          code={snippet.code}
+          language={languageName}
+          mainFilename={mainFilename}
+          extraFiles={extraFiles}
+          runNonce={runNonce}
+          onClose={() => setRunnerOpen(false)}
+        />
+      )}
     </main>
   );
 };

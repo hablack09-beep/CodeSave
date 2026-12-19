@@ -5,14 +5,20 @@ import {
   Eye,
   EyeOff,
   AlertTriangle,
+  Plus,
+  FileCode2,
 } from 'lucide-react';
-import type { Folder, Snippet } from '../types/snippet';
+import type { Folder, ProjectFile, Snippet } from '../types/snippet';
 import {
   LANGUAGE_OPTIONS,
   getExtensionForLanguage,
   inferExtensionFromName,
   normalizeExtension,
 } from '../lib/formatters';
+import {
+  getDefaultMainFilename,
+  sanitizeProjectFilename,
+} from '../lib/projectFiles';
 import {
   buildFolderTree,
   collectDescendantIds,
@@ -350,7 +356,7 @@ export const FolderModal: React.FC<FolderModalProps> = ({
   );
 };
 
-// 3. Modal de crear / editar snippet amb selector de llenguatge independent i carpeta niuada
+// 3. Modal de crear / editar snippet amb selector de llenguatge independent, carpeta niuada i pestanyes multi-fitxer
 interface SnippetModalProps {
   snippet: Snippet | null;
   folders: Folder[];
@@ -363,9 +369,13 @@ interface SnippetModalProps {
     language: string;
     description: string;
     code: string;
+    main_filename: string;
+    extra_files: ProjectFile[];
     is_public: boolean;
   }) => Promise<void>;
 }
+
+const MAIN_TAB_KEY = '__main__';
 
 export const SnippetModal: React.FC<SnippetModalProps> = ({
   snippet,
@@ -375,18 +385,86 @@ export const SnippetModal: React.FC<SnippetModalProps> = ({
   onClose,
   onSave,
 }) => {
+  const initialLang = snippet?.language || 'Python';
   const [title, setTitle] = useState(snippet?.title || '');
-  const [language, setLanguage] = useState(snippet?.language || 'Python');
+  const [language, setLanguage] = useState(initialLang);
   const [folderId, setFolderId] = useState<string>(
     snippet ? snippet.folder_id || '' : defaultFolderId || ''
   );
   const [description, setDescription] = useState(snippet?.description || '');
+  const [mainFilename, setMainFilename] = useState(
+    snippet?.main_filename || getDefaultMainFilename(initialLang)
+  );
+  const [mainFilenameTouched, setMainFilenameTouched] = useState(
+    Boolean(
+      snippet?.main_filename &&
+        snippet.main_filename !== getDefaultMainFilename(initialLang)
+    )
+  );
   const [code, setCode] = useState(snippet?.code || '');
+  const [extraFiles, setExtraFiles] = useState<ProjectFile[]>(() =>
+    snippet?.extra_files ? snippet.extra_files.map((f) => ({ ...f })) : []
+  );
+  const [activeTab, setActiveTab] = useState<string>(MAIN_TAB_KEY);
+  const [showAddFile, setShowAddFile] = useState(false);
+  const [newFileName, setNewFileName] = useState('');
+  const [fileError, setFileError] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
   const flatFolders = useMemo(() => flattenFolderTree(buildFolderTree(folders)), [folders]);
   const selectedExt = getExtensionForLanguage(language);
+
+  const handleLanguageChange = (nextLang: string) => {
+    setLanguage(nextLang);
+    if (!mainFilenameTouched) {
+      setMainFilename(getDefaultMainFilename(nextLang));
+    }
+  };
+
+  const activeFileContent = useMemo(() => {
+    if (activeTab === MAIN_TAB_KEY) return code;
+    return extraFiles.find((f) => f.name === activeTab)?.content ?? '';
+  }, [activeTab, code, extraFiles]);
+
+  const handleActiveCodeChange = (nextValue: string) => {
+    if (activeTab === MAIN_TAB_KEY) {
+      setCode(nextValue);
+    } else {
+      setExtraFiles((prev) =>
+        prev.map((f) => (f.name === activeTab ? { ...f, content: nextValue } : f))
+      );
+    }
+    if (error) setError('');
+  };
+
+  const handleAddExtraFile = () => {
+    const cleanName = sanitizeProjectFilename(newFileName);
+    if (!cleanName) {
+      setFileError('Escriu un nom vàlid (ex: style.css, script.js, dades.csv).');
+      return;
+    }
+    const lower = cleanName.toLowerCase();
+    if (
+      lower === mainFilename.trim().toLowerCase() ||
+      extraFiles.some((f) => f.name.toLowerCase() === lower)
+    ) {
+      setFileError(`Ja existeix un fitxer anomenat «${cleanName}» en aquest projecte.`);
+      return;
+    }
+    setExtraFiles((prev) => [...prev, { name: cleanName, content: '' }]);
+    setActiveTab(cleanName);
+    setNewFileName('');
+    setFileError('');
+    setShowAddFile(false);
+  };
+
+  const handleRemoveExtraFile = (name: string) => {
+    setExtraFiles((prev) => prev.filter((f) => f.name !== name));
+    if (activeTab === name) {
+      setActiveTab(MAIN_TAB_KEY);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -395,7 +473,8 @@ export const SnippetModal: React.FC<SnippetModalProps> = ({
       return;
     }
     if (!code.trim()) {
-      setError('Enganxa o escriu el codi del fragment.');
+      setActiveTab(MAIN_TAB_KEY);
+      setError(`Enganxa o escriu el codi del fitxer principal (${mainFilename}).`);
       return;
     }
 
@@ -408,6 +487,8 @@ export const SnippetModal: React.FC<SnippetModalProps> = ({
         language,
         description: description.trim(),
         code,
+        main_filename: sanitizeProjectFilename(mainFilename) || getDefaultMainFilename(language),
+        extra_files: extraFiles,
         // En editar es conserva l'estat actual; en crear per usuari sempre és Privat
         is_public: snippet ? snippet.is_public : forcePublic,
       });
@@ -459,7 +540,7 @@ export const SnippetModal: React.FC<SnippetModalProps> = ({
             <select
               id="snippet-language"
               value={language}
-              onChange={(e) => setLanguage(e.target.value)}
+              onChange={(e) => handleLanguageChange(e.target.value)}
               className="w-full px-3 py-2 text-sm bg-[#0d1117] text-[#e6edf3] border border-[#30363d] rounded-md focus:outline-none focus:ring-2 focus:ring-[#58a6ff] focus:border-[#58a6ff]"
             >
               {LANGUAGE_OPTIONS.map((lang) => (
@@ -509,20 +590,147 @@ export const SnippetModal: React.FC<SnippetModalProps> = ({
         <div>
           <div className="flex items-center justify-between mb-1.5 gap-2 flex-wrap">
             <label htmlFor="snippet-code" className="text-xs font-medium text-[#8b949e]">
-              Codi font
+              Fitxers del projecte
             </label>
             <span className="text-[11px] text-[#7d8590] font-mono">
               Tab · Shift+Tab · Auto-tancament · Auto-indent
             </span>
           </div>
+
+          {/* Barra de pestanyes amb fitxer principal, pestanyes extra i botó + Afegir fitxer */}
+          <div className="flex items-center gap-1.5 flex-wrap px-2 py-1.5 bg-[#0d1117] border border-b-0 border-[#30363d] rounded-t-md">
+            <button
+              type="button"
+              onClick={() => setActiveTab(MAIN_TAB_KEY)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-mono rounded-md border transition-colors ${
+                activeTab === MAIN_TAB_KEY
+                  ? 'bg-[#161b22] text-[#e6edf3] border-[#58a6ff]'
+                  : 'bg-transparent text-[#8b949e] hover:text-[#e6edf3] border-transparent hover:bg-[#161b22]/60'
+              }`}
+              title="Fitxer principal d'entrada"
+            >
+              <FileCode2 className="w-3.5 h-3.5 text-[#58a6ff] shrink-0" />
+              <span>{mainFilename}</span>
+            </button>
+
+            {extraFiles.map((file) => {
+              const isActive = activeTab === file.name;
+              return (
+                <div
+                  key={file.name}
+                  className={`inline-flex items-center rounded-md border transition-colors ${
+                    isActive
+                      ? 'bg-[#161b22] text-[#e6edf3] border-[#58a6ff]'
+                      : 'bg-transparent text-[#8b949e] hover:text-[#e6edf3] border-transparent hover:bg-[#161b22]/60'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab(file.name)}
+                    className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 text-xs font-mono"
+                  >
+                    <FileCode2 className="w-3.5 h-3.5 text-[#8b949e] shrink-0" />
+                    <span className="max-w-[140px] truncate">{file.name}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveExtraFile(file.name)}
+                    aria-label={`Eliminar fitxer ${file.name}`}
+                    className="pr-2 pl-0.5 py-1 text-[#7d8590] hover:text-[#f85149] transition-colors"
+                    title={`Eliminar ${file.name}`}
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              );
+            })}
+
+            <button
+              type="button"
+              onClick={() => {
+                setFileError('');
+                setShowAddFile((prev) => !prev);
+              }}
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-[#58a6ff] hover:text-[#e6edf3] bg-[#161b22] hover:bg-[#21262d] border border-[#30363d] rounded-md transition-colors whitespace-nowrap"
+              title="Afegeix un fitxer connectat al projecte (ex: style.css, script.js, dades.csv, utils.py)"
+            >
+              <Plus className="w-3 h-3" />
+              <span>Afegir fitxer</span>
+            </button>
+          </div>
+
+          {showAddFile && (
+            <div className="px-2.5 py-2 bg-[#161b22] border-x border-[#30363d] space-y-1.5">
+              <div className="flex items-center gap-2 flex-wrap">
+                <input
+                  type="text"
+                  value={newFileName}
+                  onChange={(e) => {
+                    setNewFileName(e.target.value);
+                    if (fileError) setFileError('');
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddExtraFile();
+                    }
+                  }}
+                  placeholder="Nom del fitxer (ex: style.css, script.js, dades.csv, utils.py)"
+                  className="flex-1 min-w-[200px] px-2.5 py-1 text-xs font-mono bg-[#0d1117] text-[#e6edf3] placeholder-[#7d8590] border border-[#30363d] rounded-md focus:outline-none focus:ring-2 focus:ring-[#58a6ff]"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddExtraFile}
+                  className="px-2.5 py-1 text-xs font-semibold text-white bg-[#238636] hover:bg-[#2ea043] rounded-md transition-colors whitespace-nowrap"
+                >
+                  Crear pestanya
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAddFile(false);
+                    setFileError('');
+                  }}
+                  className="px-2.5 py-1 text-xs font-medium text-[#8b949e] hover:text-[#e6edf3] bg-[#21262d] hover:bg-[#30363d] border border-[#30363d] rounded-md transition-colors whitespace-nowrap"
+                >
+                  Cancel·lar
+                </button>
+              </div>
+              {fileError && <p className="text-[11px] text-[#f85149]">{fileError}</p>}
+            </div>
+          )}
+
+          {activeTab === MAIN_TAB_KEY && (
+            <div className="px-2.5 py-1.5 bg-[#161b22]/50 border-x border-[#30363d] flex items-center gap-2 flex-wrap">
+              <label
+                htmlFor="snippet-main-filename"
+                className="text-[11px] text-[#7d8590] shrink-0"
+              >
+                Nom del fitxer principal:
+              </label>
+              <input
+                id="snippet-main-filename"
+                type="text"
+                value={mainFilename}
+                onChange={(e) => {
+                  setMainFilenameTouched(true);
+                  setMainFilename(e.target.value);
+                }}
+                className="px-2 py-0.5 text-xs font-mono bg-[#0d1117] text-[#e6edf3] border border-[#30363d] rounded focus:outline-none focus:ring-1 focus:ring-[#58a6ff]"
+              />
+            </div>
+          )}
+
           <SmartCodeEditor
             id="snippet-code"
-            value={code}
-            onChange={(nextValue) => {
-              setCode(nextValue);
-              if (error) setError('');
-            }}
-            rows={13}
+            value={activeFileContent}
+            onChange={handleActiveCodeChange}
+            placeholder={
+              activeTab === MAIN_TAB_KEY
+                ? `Escriu aquí el codi principal (${mainFilename})...`
+                : `Escriu aquí el contingut de ${activeTab}...`
+            }
+            rows={12}
           />
         </div>
 

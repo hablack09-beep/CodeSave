@@ -10,7 +10,14 @@ import {
   LogOut,
   RefreshCw,
 } from 'lucide-react';
-import type { AppUser, Folder, Snippet, StorageMode, ViewMode } from './types/snippet';
+import type {
+  AppUser,
+  Folder,
+  ProjectFile,
+  Snippet,
+  StorageMode,
+  ViewMode,
+} from './types/snippet';
 import {
   loadLibrary,
   seedDefaultDataToSupabase,
@@ -603,6 +610,8 @@ export default function App() {
     language: string;
     description: string;
     code: string;
+    main_filename: string;
+    extra_files: ProjectFile[];
     is_public: boolean;
   }) => {
     if (snippetModalState.snippet) {
@@ -666,6 +675,8 @@ export default function App() {
           title: snippet.title,
           description: snippet.description || '',
           code: snippet.code,
+          main_filename: snippet.main_filename,
+          extra_files: snippet.extra_files,
           folder_id: snippet.folder_id,
           language: snippet.language,
           is_public: nextIsPublic,

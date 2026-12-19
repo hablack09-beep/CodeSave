@@ -301,6 +301,14 @@ export const SnippetList: React.FC<SnippetListProps> = ({
                         )}
                         <span aria-hidden="true">·</span>
                         <span className="text-[#8b949e] shrink-0">{snippet.language}</span>
+                        {snippet.extra_files && snippet.extra_files.length > 0 && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="text-[#58a6ff] font-mono whitespace-nowrap shrink-0">
+                              {1 + snippet.extra_files.length} fitxers
+                            </span>
+                          </>
+                        )}
                         {viewMode === 'my-projects' && (
                           <>
                             <span aria-hidden="true">·</span>

@@ -17,11 +17,18 @@ export interface Folder {
   created_at: string;
 }
 
+export interface ProjectFile {
+  name: string;
+  content: string;
+}
+
 export interface Snippet {
   id: string;
   title: string;
   description: string | null;
   code: string;
+  main_filename?: string;
+  extra_files?: ProjectFile[];
   folder_id: string | null;
   language: string;
   author_username: string;
