@@ -350,7 +350,7 @@ export default function App() {
       setSelectedSnippetId(updated.id);
       notify('Fragment actualitzat correctament.');
     } else {
-      const author = currentUser ? currentUser.username : 'Codeteca';
+      const author = currentUser ? currentUser.username : 'CodeSave';
       const userId = currentUser ? currentUser.id : null;
       const created = await createSnippet(
         {
@@ -454,7 +454,7 @@ export default function App() {
             }}
             className="text-lg font-bold tracking-tight text-[#e6edf3] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff] rounded"
           >
-            Codeteca
+            CodeSave
           </a>
         </div>
 

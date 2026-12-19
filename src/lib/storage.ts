@@ -39,13 +39,16 @@ function normalizeFolder(raw: Partial<Folder> & { id: string; name: string }): F
 function normalizeSnippet(
   raw: Partial<Snippet> & { id: string; title: string; code: string; folder_id: string }
 ): Snippet {
+  const rawAuthor = raw.author_username?.trim() || 'CodeSave';
+  const normalizedAuthor =
+    rawAuthor === 'Codeteca' && (raw.user_id ?? null) === null ? 'CodeSave' : rawAuthor;
   return {
     id: raw.id,
     title: raw.title,
     description: raw.description ?? null,
     code: raw.code,
     folder_id: raw.folder_id,
-    author_username: raw.author_username?.trim() || 'Codeteca',
+    author_username: normalizedAuthor,
     user_id: raw.user_id ?? null,
     is_public: typeof raw.is_public === 'boolean' ? raw.is_public : true,
     created_at: raw.created_at || new Date().toISOString(),
@@ -190,7 +193,7 @@ export async function registerUser(
   if (!/^[A-Za-z0-9_.-]+$/.test(cleanUsername)) {
     throw new Error('El nom d’usuari només pot contenir lletres, números, _, . o -.');
   }
-  if (cleanUsername.toLowerCase() === 'codeteca') {
+  if (cleanUsername.toLowerCase() === 'codesave' || cleanUsername.toLowerCase() === 'codeteca') {
     throw new Error('Aquest nom d’usuari està reservat.');
   }
   if (password.length < 4) {

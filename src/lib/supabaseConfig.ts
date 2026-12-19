@@ -135,7 +135,7 @@ create table if not exists public.snippets (
   description text,
   code text not null,
   folder_id uuid not null references public.folders(id) on delete cascade,
-  author_username text not null default 'Codeteca',
+  author_username text not null default 'CodeSave',
   user_id uuid references public.users(id) on delete cascade,
   is_public boolean not null default false,
   created_at timestamptz not null default now()
@@ -143,7 +143,7 @@ create table if not exists public.snippets (
 
 -- Si ja tenies la taula snippets creada, afegeix les columnes noves:
 alter table public.snippets
-  add column if not exists author_username text not null default 'Codeteca';
+  add column if not exists author_username text not null default 'CodeSave';
 alter table public.snippets
   add column if not exists user_id uuid references public.users(id) on delete cascade;
 alter table public.snippets
