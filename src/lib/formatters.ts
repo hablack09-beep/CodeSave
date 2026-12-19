@@ -1,7 +1,94 @@
 export type SupportedLanguage = 'python' | 'openjscad' | 'html' | 'cpp' | 'sql' | 'css' | 'generic';
 
-export function detectLanguage(folderName: string): SupportedLanguage {
-  const normalized = folderName.trim().toLowerCase();
+export const LANGUAGE_OPTIONS = [
+  'Python',
+  'HTML',
+  'C++',
+  'OpenJSCAD',
+  'JavaScript',
+  'TypeScript',
+  'CSS',
+  'SQL',
+  'Bash',
+  'JSON',
+  'Rust',
+  'Java',
+  'Altres',
+] as const;
+
+export type SnippetLanguageOption = (typeof LANGUAGE_OPTIONS)[number];
+
+const LANGUAGE_EXTENSION_MAP: Record<string, string> = {
+  python: '.py',
+  html: '.html',
+  'c++': '.cpp',
+  cpp: '.cpp',
+  openjscad: '.jscad',
+  javascript: '.js',
+  typescript: '.ts',
+  css: '.css',
+  sql: '.sql',
+  bash: '.sh',
+  json: '.json',
+  rust: '.rs',
+  java: '.java',
+  altres: '.txt',
+};
+
+export function getExtensionForLanguage(language: string): string {
+  const key = language.trim().toLowerCase();
+  if (key in LANGUAGE_EXTENSION_MAP) {
+    return LANGUAGE_EXTENSION_MAP[key];
+  }
+  return inferExtensionFromName(language);
+}
+
+export function normalizeLanguageLabel(
+  rawLanguage?: string | null,
+  fallbackFolderName?: string | null
+): string {
+  const candidate = (rawLanguage || '').trim();
+  if (candidate) {
+    const lower = candidate.toLowerCase();
+    const matched = LANGUAGE_OPTIONS.find((opt) => opt.toLowerCase() === lower);
+    if (matched) return matched;
+    if (lower === 'py') return 'Python';
+    if (lower === 'js' || lower === 'node') return 'JavaScript';
+    if (lower === 'ts') return 'TypeScript';
+    if (lower === 'cpp' || lower === 'c' || lower === 'arduino' || lower === 'esp32') return 'C++';
+    if (lower === 'shell' || lower === 'sh') return 'Bash';
+    return candidate;
+  }
+
+  const folder = (fallbackFolderName || '').trim().toLowerCase();
+  if (folder) {
+    if (folder.includes('python') || folder === 'py') return 'Python';
+    if (folder.includes('openjscad') || folder.includes('jscad')) return 'OpenJSCAD';
+    if (folder.includes('typescript') || folder === 'ts') return 'TypeScript';
+    if (folder.includes('javascript') || folder === 'js' || folder.includes('node')) return 'JavaScript';
+    if (folder.includes('html') || folder.includes('xml') || folder.includes('svg')) return 'HTML';
+    if (
+      folder.includes('c++') ||
+      folder.includes('cpp') ||
+      folder.includes('arduino') ||
+      folder.includes('esp32') ||
+      folder === 'c'
+    ) {
+      return 'C++';
+    }
+    if (folder.includes('css') || folder.includes('scss')) return 'CSS';
+    if (folder.includes('sql') || folder.includes('postgres')) return 'SQL';
+    if (folder.includes('bash') || folder.includes('shell')) return 'Bash';
+    if (folder.includes('json')) return 'JSON';
+    if (folder.includes('rust')) return 'Rust';
+    if (folder.includes('java')) return 'Java';
+  }
+
+  return 'Altres';
+}
+
+export function detectLanguage(languageOrFolderName: string): SupportedLanguage {
+  const normalized = languageOrFolderName.trim().toLowerCase();
   if (normalized.includes('python') || normalized === 'py') return 'python';
   if (
     normalized.includes('jscad') ||
@@ -35,8 +122,12 @@ export function inferExtensionFromName(folderName: string): string {
   switch (lang) {
     case 'python':
       return '.py';
-    case 'openjscad':
+    case 'openjscad': {
+      const lower = folderName.trim().toLowerCase();
+      if (lower.includes('typescript') || lower === 'ts') return '.ts';
+      if (lower.includes('javascript') || lower === 'js' || lower.includes('node')) return '.js';
       return '.jscad';
+    }
     case 'html':
       return '.html';
     case 'cpp':

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search,
   Lock,
@@ -19,10 +19,17 @@ import {
   deleteFolder,
   createSnippet,
   updateSnippet,
+  moveSnippetToFolder,
   deleteSnippet,
   deleteUserAccount,
 } from './lib/storage';
-import { Sidebar } from './components/Sidebar';
+import {
+  collectDescendantIds,
+  computeFolderSubtreeCounts,
+  computeVisibleProfileFolderIds,
+  getFolderPath,
+} from './lib/folderTree';
+import { Sidebar, ROOT_FOLDER_FILTER, type PublicAuthorSummary } from './components/Sidebar';
 import { SnippetList } from './components/SnippetList';
 import { CodeViewer } from './components/CodeViewer';
 import {
@@ -30,7 +37,6 @@ import {
   FolderModal,
   SnippetModal,
   DeleteConfirmModal,
-  SqlSetupModal,
 } from './components/Modals';
 import {
   AuthModal,
@@ -43,10 +49,17 @@ const ADMIN_SESSION_KEY = 'codeteca_admin_session';
 const USER_SESSION_KEY = 'codeteca_user_session';
 
 type DeleteTarget =
-  | { type: 'folder'; folder: Folder }
+  | { type: 'folder'; folder: Folder; subfolderCount: number; snippetCount: number }
   | { type: 'snippet'; snippet: Snippet }
   | { type: 'user'; user: AppUser; snippetCount: number }
   | null;
+
+interface FolderModalState {
+  open: boolean;
+  folder: Folder | null;
+  scope: 'personal' | 'global';
+  initialParentId: string | null;
+}
 
 export default function App() {
   const [folders, setFolders] = useState<Folder[]>([]);
@@ -59,6 +72,8 @@ export default function App() {
 
   const [viewMode, setViewMode] = useState<ViewMode>('explore');
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
+  const [profileUsername, setProfileUsername] = useState<string | null>(null);
+  const [selectedLanguageFilter, setSelectedLanguageFilter] = useState<string>('');
   const [selectedSnippetId, setSelectedSnippetId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -87,16 +102,17 @@ export default function App() {
   const [showAdminLogin, setShowAdminLogin] = useState(false);
   const [showAdminUsersModal, setShowAdminUsersModal] = useState(false);
   const [usersRefreshToken, setUsersRefreshToken] = useState(0);
-  const [folderModalState, setFolderModalState] = useState<{ open: boolean; folder: Folder | null }>({
+  const [folderModalState, setFolderModalState] = useState<FolderModalState>({
     open: false,
     folder: null,
+    scope: 'personal',
+    initialParentId: null,
   });
   const [snippetModalState, setSnippetModalState] = useState<{ open: boolean; snippet: Snippet | null }>({
     open: false,
     snippet: null,
   });
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget>(null);
-  const [showSqlPanel, setShowSqlPanel] = useState(false);
 
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -107,7 +123,7 @@ export default function App() {
       window.clearTimeout(toastTimerRef.current);
     }
     setToast({ id: Date.now(), text, tone });
-    toastTimerRef.current = window.setTimeout(() => setToast(null), 3000);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 3200);
   }, []);
 
   // Carrega directa des de Supabase (sense fallback a localStorage)
@@ -192,6 +208,17 @@ export default function App() {
     return map;
   }, [folders]);
 
+  // Carpetes globals (user_id === null) vs carpetes personals (exclusives de l'usuari)
+  const globalFolders = useMemo(
+    () => folders.filter((f) => f.user_id === null),
+    [folders]
+  );
+
+  const myFolders = useMemo(
+    () => (currentUser ? folders.filter((f) => f.user_id === currentUser.id) : []),
+    [folders, currentUser]
+  );
+
   const publicSnippets = useMemo(
     () => snippets.filter((s) => s.is_public),
     [snippets]
@@ -202,40 +229,134 @@ export default function App() {
     [snippets, currentUser]
   );
 
-  const publicFolderCounts = useMemo(() => {
-    const counts: Record<string, number> = {};
+  const myRootCount = useMemo(
+    () => myProjectSnippets.filter((s) => !s.folder_id || !foldersById[s.folder_id]).length,
+    [myProjectSnippets, foldersById]
+  );
+
+  const globalFolderCounts = useMemo(
+    () => computeFolderSubtreeCounts(globalFolders, publicSnippets),
+    [globalFolders, publicSnippets]
+  );
+
+  const myFolderCounts = useMemo(
+    () => computeFolderSubtreeCounts(myFolders, myProjectSnippets),
+    [myFolders, myProjectSnippets]
+  );
+
+  // Autors públics (només apareixen usuaris amb almenys 1 codi marcat com a Públic)
+  const publicAuthors = useMemo<PublicAuthorSummary[]>(() => {
+    const map = new Map<string, { username: string; count: number }>();
     for (const s of publicSnippets) {
-      counts[s.folder_id] = (counts[s.folder_id] || 0) + 1;
+      const key = s.author_username.trim().toLowerCase();
+      if (!key) continue;
+      const existing = map.get(key);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        map.set(key, { username: s.author_username.trim(), count: 1 });
+      }
     }
-    return counts;
+    return Array.from(map.values()).sort((a, b) => {
+      if (b.count !== a.count) return b.count - a.count;
+      return a.username.localeCompare(b.username, 'ca', { sensitivity: 'base' });
+    });
   }, [publicSnippets]);
 
-  const allFolderSnippetCounts = useMemo(() => {
-    const counts: Record<string, number> = {};
-    for (const s of snippets) {
-      counts[s.folder_id] = (counts[s.folder_id] || 0) + 1;
-    }
-    return counts;
-  }, [snippets]);
+  // Perfil públic d'un usuari: només carpetes amb almenys 1 codi públic (directe o en subcarpeta)
+  const profilePublicSnippets = useMemo(() => {
+    if (!profileUsername) return [];
+    const target = profileUsername.trim().toLowerCase();
+    return publicSnippets.filter((s) => s.author_username.trim().toLowerCase() === target);
+  }, [publicSnippets, profileUsername]);
 
+  const profileFolders = useMemo(() => {
+    if (!profileUsername || profilePublicSnippets.length === 0) return [];
+    const authorUserId = profilePublicSnippets.find((s) => s.user_id)?.user_id || null;
+    if (!authorUserId) return [];
+    const authorFolders = folders.filter((f) => f.user_id === authorUserId);
+    const visibleIds = computeVisibleProfileFolderIds(authorFolders, profilePublicSnippets);
+    return authorFolders.filter((f) => visibleIds.has(f.id));
+  }, [folders, profileUsername, profilePublicSnippets]);
+
+  const profileFolderCounts = useMemo(
+    () => computeFolderSubtreeCounts(profileFolders, profilePublicSnippets),
+    [profileFolders, profilePublicSnippets]
+  );
+
+  // Llenguatges disponibles segons la vista actual per al desplegable de filtre
+  const availableLanguages = useMemo(() => {
+    const source = viewMode === 'profile' ? profilePublicSnippets : publicSnippets;
+    const set = new Set<string>();
+    for (const s of source) {
+      if (s.language) set.add(s.language);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'ca', { sensitivity: 'base' }));
+  }, [viewMode, profilePublicSnippets, publicSnippets]);
+
+  // Filtrat principal de snippets
   const filteredSnippets = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    const baseList = viewMode === 'my-projects' ? myProjectSnippets : publicSnippets;
+    const baseList =
+      viewMode === 'my-projects'
+        ? myProjectSnippets
+        : viewMode === 'profile'
+          ? profilePublicSnippets
+          : publicSnippets;
+
+    const folderScopeSet =
+      selectedFolderId && selectedFolderId !== ROOT_FOLDER_FILTER
+        ? collectDescendantIds(
+            viewMode === 'my-projects'
+              ? myFolders
+              : viewMode === 'profile'
+                ? profileFolders
+                : globalFolders,
+            selectedFolderId
+          )
+        : null;
 
     return baseList.filter((snippet) => {
-      if (viewMode === 'explore' && selectedFolderId && snippet.folder_id !== selectedFolderId) {
-        return false;
+      // Filtre de carpeta / subcarpeta / arrel
+      if (viewMode === 'my-projects' && selectedFolderId === ROOT_FOLDER_FILTER) {
+        if (snippet.folder_id && foldersById[snippet.folder_id]) return false;
+      } else if (folderScopeSet) {
+        if (!snippet.folder_id || !folderScopeSet.has(snippet.folder_id)) return false;
       }
+
+      // Filtre per llenguatge (a Projectes Públics i Perfil)
+      if (viewMode !== 'my-projects' && selectedLanguageFilter) {
+        if (snippet.language.toLowerCase() !== selectedLanguageFilter.toLowerCase()) {
+          return false;
+        }
+      }
+
+      // Cerca lliure (nom, descripció, llenguatge, autor o carpeta)
       if (!query) return true;
-      const folderName = (foldersById[snippet.folder_id]?.name || '').toLowerCase();
+      const folderName = snippet.folder_id
+        ? (foldersById[snippet.folder_id]?.name || '').toLowerCase()
+        : '';
       return (
         snippet.title.toLowerCase().includes(query) ||
         (snippet.description || '').toLowerCase().includes(query) ||
+        snippet.language.toLowerCase().includes(query) ||
         folderName.includes(query) ||
         snippet.author_username.toLowerCase().includes(query)
       );
     });
-  }, [viewMode, myProjectSnippets, publicSnippets, selectedFolderId, searchQuery, foldersById]);
+  }, [
+    viewMode,
+    myProjectSnippets,
+    profilePublicSnippets,
+    publicSnippets,
+    selectedFolderId,
+    myFolders,
+    profileFolders,
+    globalFolders,
+    foldersById,
+    selectedLanguageFilter,
+    searchQuery,
+  ]);
 
   const activeSnippet = useMemo(() => {
     if (!selectedSnippetId) return null;
@@ -253,12 +374,33 @@ export default function App() {
 
   const activeHeading =
     viewMode === 'my-projects'
-      ? 'Els meus projectes'
-      : selectedFolderId
-        ? foldersById[selectedFolderId]?.name || 'Carpeta'
-        : 'Tots els codis';
+      ? selectedFolderId === ROOT_FOLDER_FILTER
+        ? 'Sense carpeta'
+        : selectedFolderId
+          ? foldersById[selectedFolderId]?.name || 'Carpeta'
+          : 'Els meus projectes'
+      : viewMode === 'profile'
+        ? selectedFolderId
+          ? foldersById[selectedFolderId]?.name || 'Carpeta'
+          : profileUsername || 'Perfil'
+        : selectedFolderId
+          ? foldersById[selectedFolderId]?.name || 'Carpeta'
+          : 'Projectes Públics';
 
   const displayedSnippet = activeSnippet || filteredSnippets[0] || null;
+
+  // Nom de la ruta de carpeta visible per al visor de codi
+  const displayedFolderPathLabel = useMemo(() => {
+    if (!displayedSnippet?.folder_id) return null;
+    const pathFolders = getFolderPath(foldersById, displayedSnippet.folder_id);
+    if (pathFolders.length === 0) return null;
+    // En vista pública general, no exposar noms de carpetes privades d'un usuari si no són públiques
+    if (viewMode === 'explore') {
+      const folder = foldersById[displayedSnippet.folder_id];
+      if (!folder || folder.user_id !== null) return null;
+    }
+    return pathFolders.map((f) => f.name).join(' / ');
+  }, [displayedSnippet, foldersById, viewMode]);
 
   // Permisos estrictes d'edició i eliminació
   const canEditSnippet = (snippet: Snippet | null): boolean => {
@@ -285,13 +427,30 @@ export default function App() {
   // Navegació
   const handleSelectPublicFolder = (folderId: string | null) => {
     setViewMode('explore');
+    setProfileUsername(null);
     setSelectedFolderId(folderId);
     setMobileViewingCode(false);
   };
 
-  const handleSelectMyProjects = () => {
+  const handleSelectMyProjects = (folderId: string | null = null) => {
     if (!currentUser) return;
     setViewMode('my-projects');
+    setProfileUsername(null);
+    setSelectedFolderId(folderId);
+    setSelectedLanguageFilter('');
+    setMobileViewingCode(false);
+  };
+
+  const handleOpenProfile = (username: string) => {
+    setViewMode('profile');
+    setProfileUsername(username);
+    setSelectedFolderId(null);
+    setSelectedLanguageFilter('');
+    setMobileViewingCode(false);
+  };
+
+  const handleSelectProfileFolder = (folderId: string | null) => {
+    setSelectedFolderId(folderId);
     setMobileViewingCode(false);
   };
 
@@ -309,6 +468,9 @@ export default function App() {
     }
     setCurrentUser(user);
     setViewMode('my-projects');
+    setProfileUsername(null);
+    setSelectedFolderId(null);
+    setSelectedLanguageFilter('');
     setMobileViewingCode(false);
     setUsersRefreshToken((t) => t + 1);
     notify(
@@ -322,11 +484,12 @@ export default function App() {
     try {
       sessionStorage.removeItem(USER_SESSION_KEY);
     } catch {
-      // Ignora si sessionStorage no està disponible
+      // Ignora
     }
     setCurrentUser(null);
     if (viewMode === 'my-projects') {
       setViewMode('explore');
+      setSelectedFolderId(null);
     }
     setMobileViewingCode(false);
     notify('Has tancat la sessió d’usuari.');
@@ -351,37 +514,93 @@ export default function App() {
       // Ignora
     }
     setIsAdmin(false);
-    setFolderModalState({ open: false, folder: null });
+    setFolderModalState({ open: false, folder: null, scope: 'personal', initialParentId: null });
     setShowAdminUsersModal(false);
-    setShowSqlPanel(false);
     setDeleteTarget(null);
     notify('Has sortit del Mode Admin.');
   };
 
-  // CRUD Carpetes (només Admin)
-  const handleSaveFolder = async (name: string, extension: string) => {
+  // CRUD Carpetes i Subcarpetes
+  const handleOpenCreateFolder = (parentId: string | null, scope: 'personal' | 'global') => {
+    if (scope === 'personal' && !currentUser) return;
+    if (scope === 'global' && !isAdmin) return;
+    setFolderModalState({ open: true, folder: null, scope, initialParentId: parentId });
+  };
+
+  const handleOpenEditFolder = (folder: Folder) => {
+    const scope = folder.user_id === null ? 'global' : 'personal';
+    setFolderModalState({
+      open: true,
+      folder,
+      scope,
+      initialParentId: folder.parent_id,
+    });
+  };
+
+  const handleSaveFolder = async (name: string, extension: string, parentId: string | null) => {
     if (folderModalState.folder) {
       const updated = await updateFolder(
         folderModalState.folder.id,
         name,
         extension,
-        storageMode
+        storageMode,
+        { parent_id: parentId }
       );
       setFolders((prev) => prev.map((f) => (f.id === updated.id ? updated : f)));
-      notify(`Carpeta «${updated.name}» (${updated.extension}) actualitzada.`);
+      notify(`Carpeta «${updated.name}» actualitzada.`);
     } else {
-      const created = await createFolder(name, extension, storageMode);
+      const ownerId = folderModalState.scope === 'personal' && currentUser ? currentUser.id : null;
+      const created = await createFolder(name, extension, storageMode, {
+        user_id: ownerId,
+        parent_id: parentId,
+      });
       setFolders((prev) => [...prev, created]);
-      setViewMode('explore');
+      if (folderModalState.scope === 'personal') {
+        setViewMode('my-projects');
+      } else {
+        setViewMode('explore');
+      }
       setSelectedFolderId(created.id);
-      notify(`Carpeta «${created.name}» (${created.extension}) creada.`);
+      notify(
+        parentId
+          ? `Subcarpeta «${created.name}» creada.`
+          : `Carpeta «${created.name}» creada.`
+      );
+    }
+  };
+
+  // Arrossegar i deixar anar (Drag & Drop) per moure codis entre carpetes
+  const handleMoveSnippetToFolder = async (snippetId: string, targetFolderId: string | null) => {
+    const snippet = snippets.find((s) => s.id === snippetId);
+    if (!snippet) return;
+    if (!currentUser || snippet.user_id !== currentUser.id) {
+      notify('Només pots moure els teus propis codis.', 'error');
+      return;
+    }
+    if ((snippet.folder_id ?? null) === (targetFolderId ?? null)) {
+      return;
+    }
+
+    try {
+      const updated = await moveSnippetToFolder(snippet.id, targetFolderId, foldersById);
+      setSnippets((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+      const destLabel = targetFolderId
+        ? foldersById[targetFolderId]?.name || 'carpeta'
+        : 'Sense carpeta';
+      notify(`«${updated.title}» mogut a ${destLabel}.`);
+    } catch (err) {
+      notify(
+        err instanceof Error ? err.message : 'No s’ha pogut moure el codi de carpeta.',
+        'error'
+      );
     }
   };
 
   // CRUD Snippets
   const handleSaveSnippet = async (data: {
     title: string;
-    folder_id: string;
+    folder_id: string | null;
+    language: string;
     description: string;
     code: string;
     is_public: boolean;
@@ -390,7 +609,12 @@ export default function App() {
       if (!canEditSnippet(snippetModalState.snippet)) {
         throw new Error('Només l’autor pot modificar aquest fragment.');
       }
-      const updated = await updateSnippet(snippetModalState.snippet.id, data, storageMode);
+      const updated = await updateSnippet(
+        snippetModalState.snippet.id,
+        data,
+        storageMode,
+        foldersById
+      );
       setSnippets((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
       setSelectedSnippetId(updated.id);
       notify('Fragment actualitzat correctament.');
@@ -405,12 +629,14 @@ export default function App() {
           author_username: author,
           user_id: userId,
         },
-        storageMode
+        storageMode,
+        foldersById
       );
       setSnippets((prev) => [created, ...prev]);
 
       if (!created.is_public && currentUser) {
         setViewMode('my-projects');
+        setSelectedFolderId(created.folder_id ? created.folder_id : ROOT_FOLDER_FILTER);
       } else {
         setViewMode('explore');
         setSelectedFolderId(created.folder_id);
@@ -419,7 +645,7 @@ export default function App() {
       setMobileViewingCode(true);
       notify(
         created.is_public
-          ? 'Fragment publicat a la carpeta general.'
+          ? 'Fragment publicat a Projectes Públics.'
           : 'Fragment guardat com a privat a Els meus projectes.'
       );
     }
@@ -441,15 +667,16 @@ export default function App() {
           description: snippet.description || '',
           code: snippet.code,
           folder_id: snippet.folder_id,
+          language: snippet.language,
           is_public: nextIsPublic,
         },
-        storageMode
+        storageMode,
+        foldersById
       );
       setSnippets((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
-      const folderName = foldersById[updated.folder_id]?.name || 'general';
       notify(
         updated.is_public
-          ? `Publicat a la carpeta ${folderName}.`
+          ? 'Codi publicat! Ara és visible a Projectes Públics i al teu perfil.'
           : 'Passat a Privat dins d’Els meus projectes.'
       );
     } catch (err) {
@@ -460,6 +687,21 @@ export default function App() {
     }
   };
 
+  // Preparació d'eliminació de carpeta amb recompte recursiu
+  const handleRequestDeleteFolder = (folder: Folder) => {
+    const scopeFolders = folder.user_id === null ? globalFolders : myFolders;
+    const descIds = collectDescendantIds(scopeFolders, folder.id);
+    const snippetCount = snippets.filter(
+      (s) => s.folder_id && descIds.has(s.folder_id)
+    ).length;
+    setDeleteTarget({
+      type: 'folder',
+      folder,
+      subfolderCount: Math.max(0, descIds.size - 1),
+      snippetCount,
+    });
+  };
+
   // Eliminació (carpeta, snippet o compte d'usuari)
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
@@ -468,9 +710,10 @@ export default function App() {
       if (deleteTarget.type === 'folder') {
         const targetId = deleteTarget.folder.id;
         await deleteFolder(targetId, storageMode);
-        setFolders((prev) => prev.filter((f) => f.id !== targetId));
-        setSnippets((prev) => prev.filter((s) => s.folder_id !== targetId));
-        if (selectedFolderId === targetId) {
+        const refreshed = await loadLibrary();
+        setFolders(refreshed.folders);
+        setSnippets(refreshed.snippets);
+        if (selectedFolderId && !refreshed.folders.some((f) => f.id === selectedFolderId)) {
           setSelectedFolderId(null);
         }
         notify(`Carpeta «${deleteTarget.folder.name}» eliminada.`);
@@ -489,27 +732,47 @@ export default function App() {
       } else if (deleteTarget.type === 'user') {
         const targetUser = deleteTarget.user;
         await deleteUserAccount(targetUser.id, storageMode);
-        setSnippets((prev) => prev.filter((s) => s.user_id !== targetUser.id));
+        const refreshed = await loadLibrary();
+        setFolders(refreshed.folders);
+        setSnippets(refreshed.snippets);
         if (currentUser?.id === targetUser.id) {
           sessionStorage.removeItem(USER_SESSION_KEY);
           setCurrentUser(null);
           setViewMode('explore');
         }
+        if (
+          profileUsername &&
+          profileUsername.toLowerCase() === targetUser.username.toLowerCase()
+        ) {
+          setProfileUsername(null);
+          setViewMode('explore');
+        }
         setUsersRefreshToken((t) => t + 1);
-        notify(`Compte «${targetUser.username}» i els seus codis eliminats.`);
+        notify(`Compte «${targetUser.username}» eliminat.`);
       }
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Error en eliminar.', 'error');
     }
   };
 
-  const handleSupportSent = (channel: 'emailjs' | 'local') => {
+  const handleSupportSent = (channel: 'emailjs') => {
     if (channel === 'emailjs') {
       notify('Missatge enviat correctament a hablackplus@gmail.com.');
-    } else {
-      notify('Missatge desat localment per a revisió al panell Admin.');
     }
   };
+
+  // Carpetes i carpeta per defecte per al modal de creació/edició de codi
+  const snippetModalFolders = useMemo(() => {
+    if (snippetModalState.snippet) {
+      return snippetModalState.snippet.user_id === null ? globalFolders : myFolders;
+    }
+    return currentUser ? myFolders : globalFolders;
+  }, [snippetModalState.snippet, currentUser, myFolders, globalFolders]);
+
+  const snippetModalDefaultFolderId = useMemo(() => {
+    if (!selectedFolderId || selectedFolderId === ROOT_FOLDER_FILTER) return null;
+    return snippetModalFolders.some((f) => f.id === selectedFolderId) ? selectedFolderId : null;
+  }, [selectedFolderId, snippetModalFolders]);
 
   return (
     <div className="flex flex-col h-screen bg-[#0d1117] text-[#e6edf3] overflow-hidden">
@@ -530,7 +793,9 @@ export default function App() {
             onClick={(e) => {
               e.preventDefault();
               setViewMode('explore');
+              setProfileUsername(null);
               setSelectedFolderId(null);
+              setSelectedLanguageFilter('');
               setSearchQuery('');
               setMobileViewingCode(false);
             }}
@@ -579,7 +844,7 @@ export default function App() {
             <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
-                onClick={handleSelectMyProjects}
+                onClick={() => handleSelectMyProjects(null)}
                 title="Obrir Els meus projectes"
                 className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-[#e6edf3] bg-[#21262d] hover:bg-[#30363d] border border-[#30363d] rounded-md transition-colors whitespace-nowrap shrink-0 max-w-[140px]"
               >
@@ -635,7 +900,7 @@ export default function App() {
         </div>
       </header>
 
-      {/* Avís discret només si falla la connexió a Supabase */}
+      {/* Avís discret */}
       {warningMessage && (
         <div
           role="alert"
@@ -656,7 +921,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Espai de treball principal de 3 panells o pantalla d'error de connexió */}
+      {/* Espai de treball principal de 3 panells o pantalla d'error */}
       {loadError ? (
         <main className="flex-1 flex flex-col items-center justify-center bg-[#0d1117] px-6 text-center">
           <div className="max-w-md w-full p-6 rounded-xl bg-[#161b22] border border-[#30363d] space-y-4">
@@ -670,10 +935,7 @@ export default function App() {
               </p>
             </div>
             <p className="text-xs text-[#7d8590] leading-relaxed">
-              No s’ha desat cap dada en local. Comprova la connexió, que les taules{' '}
-              <code className="font-mono text-[#e6edf3]">users</code>,{' '}
-              <code className="font-mono text-[#e6edf3]">folders</code> i{' '}
-              <code className="font-mono text-[#e6edf3]">snippets</code> existeixin i les polítiques RLS.
+              No s’ha desat cap dada en local. Comprova la connexió i que les taules i columnes de Supabase estiguin actualitzades.
             </p>
             <div className="flex items-center justify-center gap-2 pt-1">
               <button
@@ -685,42 +947,44 @@ export default function App() {
                 <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
                 <span>{loading ? 'Connectant...' : 'Reintentar'}</span>
               </button>
-              {isAdmin && (
-                <button
-                  type="button"
-                  onClick={() => setShowSqlPanel(true)}
-                  className="px-4 py-2 text-xs font-medium text-[#e6edf3] bg-[#21262d] hover:bg-[#30363d] border border-[#30363d] rounded-md transition-colors"
-                >
-                  Veure SQL
-                </button>
-              )}
             </div>
           </div>
         </main>
       ) : (
         <div className="flex-1 flex min-h-0 overflow-hidden">
           <Sidebar
-            folders={folders}
-            folderCounts={publicFolderCounts}
+            globalFolders={globalFolders}
+            globalFolderCounts={globalFolderCounts}
             totalPublicCount={publicSnippets.length}
+            publicAuthors={publicAuthors}
+            myFolders={myFolders}
+            myFolderCounts={myFolderCounts}
+            myRootCount={myRootCount}
             myProjectsCount={myProjectSnippets.length}
+            profileUsername={profileUsername}
+            profileFolders={profileFolders}
+            profileFolderCounts={profileFolderCounts}
+            profilePublicCount={profilePublicSnippets.length}
             selectedFolderId={selectedFolderId}
             viewMode={viewMode}
             currentUser={currentUser}
             isAdmin={isAdmin}
-            storageMode={storageMode}
-            showSeedButton={folders.length === 0 || snippets.length === 0}
+            showSeedButton={globalFolders.length === 0 || publicSnippets.length === 0}
             seedingDefaults={seedingDefaults}
             mobileOpen={mobileMenuOpen}
             onCloseMobile={() => setMobileMenuOpen(false)}
             onSelectPublicFolder={handleSelectPublicFolder}
             onSelectMyProjects={handleSelectMyProjects}
-            onCreateFolder={() => setFolderModalState({ open: true, folder: null })}
-            onEditFolder={(folder) => setFolderModalState({ open: true, folder })}
-            onDeleteFolder={(folder) => setDeleteTarget({ type: 'folder', folder })}
+            onSelectProfile={handleOpenProfile}
+            onSelectProfileFolder={handleSelectProfileFolder}
+            onCreateFolder={handleOpenCreateFolder}
+            onEditFolder={handleOpenEditFolder}
+            onDeleteFolder={handleRequestDeleteFolder}
+            onMoveSnippetToFolder={(snippetId, targetFolderId) =>
+              void handleMoveSnippetToFolder(snippetId, targetFolderId)
+            }
             onSeedDefaults={() => void handleSeedDefaults()}
             onOpenUsersPanel={() => setShowAdminUsersModal(true)}
-            onOpenSqlPanel={() => setShowSqlPanel(true)}
           />
 
           <div
@@ -734,14 +998,22 @@ export default function App() {
               activeHeading={activeHeading}
               viewMode={viewMode}
               searchQuery={searchQuery}
+              selectedLanguageFilter={selectedLanguageFilter}
+              availableLanguages={availableLanguages}
+              profileUsername={profileUsername}
               selectedSnippetId={displayedSnippet?.id || null}
               canCreateSnippet={canCreateSnippet}
               loading={loading}
-              hasFolders={folders.length > 0}
               onSelectSnippet={handleSelectSnippet}
               onCreateSnippet={() => setSnippetModalState({ open: true, snippet: null })}
               onToggleVisibility={handleToggleSnippetVisibility}
-              onClearSearch={() => setSearchQuery('')}
+              onSelectLanguageFilter={setSelectedLanguageFilter}
+              onOpenAuthorProfile={handleOpenProfile}
+              onBackFromProfile={() => handleSelectPublicFolder(null)}
+              onClearSearch={() => {
+                setSearchQuery('');
+                setSelectedLanguageFilter('');
+              }}
             />
           </div>
 
@@ -752,16 +1024,16 @@ export default function App() {
           >
             <CodeViewer
               snippet={displayedSnippet}
-              folder={displayedSnippet ? foldersById[displayedSnippet.folder_id] || null : null}
+              folderPathLabel={displayedFolderPathLabel}
               canEdit={canEditSnippet(displayedSnippet)}
               canDelete={canDeleteSnippet(displayedSnippet)}
               canToggleVisibility={canToggleSnippetVisibility(displayedSnippet)}
               canCreateSnippet={canCreateSnippet}
-              hasFolders={folders.length > 0}
               onBackMobile={() => setMobileViewingCode(false)}
               onEdit={(snippet) => setSnippetModalState({ open: true, snippet })}
               onDelete={(snippet) => setDeleteTarget({ type: 'snippet', snippet })}
               onToggleVisibility={handleToggleSnippetVisibility}
+              onOpenAuthorProfile={handleOpenProfile}
               onCreateSnippet={() => setSnippetModalState({ open: true, snippet: null })}
               onNotify={notify}
             />
@@ -812,8 +1084,17 @@ export default function App() {
       {folderModalState.open && (
         <FolderModal
           folder={folderModalState.folder}
-          existingNames={folders.map((f) => f.name)}
-          onClose={() => setFolderModalState({ open: false, folder: null })}
+          scope={folderModalState.scope}
+          initialParentId={folderModalState.initialParentId}
+          availableFolders={folderModalState.scope === 'global' ? globalFolders : myFolders}
+          onClose={() =>
+            setFolderModalState({
+              open: false,
+              folder: null,
+              scope: 'personal',
+              initialParentId: null,
+            })
+          }
           onSave={handleSaveFolder}
         />
       )}
@@ -821,8 +1102,8 @@ export default function App() {
       {snippetModalState.open && (
         <SnippetModal
           snippet={snippetModalState.snippet}
-          folders={folders}
-          defaultFolderId={viewMode === 'explore' ? selectedFolderId : null}
+          folders={snippetModalFolders}
+          defaultFolderId={snippetModalDefaultFolderId}
           forcePublic={!currentUser && isAdmin}
           onClose={() => setSnippetModalState({ open: false, snippet: null })}
           onSave={handleSaveSnippet}
@@ -841,22 +1122,16 @@ export default function App() {
           }
           affectedSnippetsCount={
             deleteTarget.type === 'folder'
-              ? allFolderSnippetCounts[deleteTarget.folder.id] || 0
+              ? deleteTarget.snippetCount
               : deleteTarget.type === 'user'
                 ? deleteTarget.snippetCount
                 : 0
           }
+          affectedSubfoldersCount={
+            deleteTarget.type === 'folder' ? deleteTarget.subfolderCount : 0
+          }
           onClose={() => setDeleteTarget(null)}
           onConfirm={handleConfirmDelete}
-        />
-      )}
-
-      {showSqlPanel && (
-        <SqlSetupModal
-          storageMode={storageMode}
-          warningMessage={warningMessage}
-          onClose={() => setShowSqlPanel(false)}
-          onNotify={notify}
         />
       )}
 

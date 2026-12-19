@@ -12,6 +12,8 @@ export interface Folder {
   id: string;
   name: string;
   extension: string;
+  user_id: string | null;
+  parent_id: string | null;
   created_at: string;
 }
 
@@ -20,7 +22,8 @@ export interface Snippet {
   title: string;
   description: string | null;
   code: string;
-  folder_id: string;
+  folder_id: string | null;
+  language: string;
   author_username: string;
   user_id: string | null;
   is_public: boolean;
@@ -35,7 +38,7 @@ export interface SupportMessage {
 }
 
 export type StorageMode = 'supabase' | 'local';
-export type ViewMode = 'explore' | 'my-projects';
+export type ViewMode = 'explore' | 'my-projects' | 'profile';
 
 export interface LibraryData {
   folders: Folder[];

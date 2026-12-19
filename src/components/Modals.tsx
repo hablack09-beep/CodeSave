@@ -1,25 +1,23 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   X,
   Lock,
   Eye,
   EyeOff,
   AlertTriangle,
-  Copy,
-  Check,
-  Database,
-  Mail,
 } from 'lucide-react';
-import type { Folder, Snippet, StorageMode } from '../types/snippet';
+import type { Folder, Snippet } from '../types/snippet';
 import {
-  SUPABASE_SETUP_SQL,
-  SUPPORT_DESTINATION_EMAIL,
-  getSupabaseDisplayUrl,
-  isEmailJsConfigured,
-} from '../lib/supabaseConfig';
-import { copyToClipboard } from '../lib/clipboard';
-import { inferExtensionFromName, normalizeExtension } from '../lib/formatters';
-import { CodeHighlighter } from './CodeHighlighter';
+  LANGUAGE_OPTIONS,
+  getExtensionForLanguage,
+  inferExtensionFromName,
+  normalizeExtension,
+} from '../lib/formatters';
+import {
+  buildFolderTree,
+  collectDescendantIds,
+  flattenFolderTree,
+} from '../lib/folderTree';
 import { SmartCodeEditor } from './SmartCodeEditor';
 
 const ADMIN_PASSCODE = 'Hblack378';
@@ -106,7 +104,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({ onClose, onSuc
   return (
     <ModalShell
       title="Accés al Mode Admin"
-      subtitle="Introdueix la contrasenya per crear carpetes, moderar codis públics i gestionar comptes."
+      subtitle="Introdueix la contrasenya per moderar codis públics i gestionar comptes d’usuari."
       onClose={onClose}
     >
       <form onSubmit={handleSubmit} className="space-y-4">
@@ -164,29 +162,46 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({ onClose, onSuc
   );
 };
 
-// 2. Modal de crear / editar carpeta amb extensió d'arxiu
+// 2. Modal de crear / editar carpeta o subcarpeta
 interface FolderModalProps {
   folder: Folder | null;
-  existingNames: string[];
+  scope: 'personal' | 'global';
+  initialParentId: string | null;
+  availableFolders: Folder[];
   onClose: () => void;
-  onSave: (name: string, extension: string) => Promise<void>;
+  onSave: (name: string, extension: string, parentId: string | null) => Promise<void>;
 }
 
 export const FolderModal: React.FC<FolderModalProps> = ({
   folder,
-  existingNames,
+  scope,
+  initialParentId,
+  availableFolders,
   onClose,
   onSave,
 }) => {
   const [name, setName] = useState(folder?.name || '');
+  const [parentId, setParentId] = useState<string>(
+    folder ? folder.parent_id || '' : initialParentId || ''
+  );
   const [extension, setExtension] = useState(folder?.extension || '');
   const [extTouched, setExtTouched] = useState(Boolean(folder?.extension));
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
+  const forbiddenParentIds = useMemo(() => {
+    if (!folder) return new Set<string>();
+    return collectDescendantIds(availableFolders, folder.id);
+  }, [availableFolders, folder]);
+
+  const parentOptions = useMemo(() => {
+    const flat = flattenFolderTree(buildFolderTree(availableFolders));
+    return flat.filter((item) => !forbiddenParentIds.has(item.folder.id));
+  }, [availableFolders, forbiddenParentIds]);
+
   const handleNameChange = (val: string) => {
     setName(val);
-    if (!extTouched) {
+    if (!extTouched && scope === 'global') {
       setExtension(val.trim() ? inferExtensionFromName(val) : '');
     }
     if (error) setError('');
@@ -200,22 +215,29 @@ export const FolderModal: React.FC<FolderModalProps> = ({
       return;
     }
 
-    const isDuplicate = existingNames.some(
-      (n) =>
-        n.toLowerCase() === trimmed.toLowerCase() &&
-        n.toLowerCase() !== (folder?.name || '').toLowerCase()
+    const finalParentId = parentId || null;
+
+    // Comprova duplicat només entre germanes sota la mateixa carpeta pare
+    const isDuplicate = availableFolders.some(
+      (f) =>
+        f.id !== folder?.id &&
+        (f.parent_id ?? null) === finalParentId &&
+        f.name.trim().toLowerCase() === trimmed.toLowerCase()
     );
     if (isDuplicate) {
-      setError('Ja existeix una carpeta amb aquest nom.');
+      setError('Ja existeix una carpeta amb aquest nom en aquest nivell.');
       return;
     }
 
-    const finalExt = normalizeExtension(extension || inferExtensionFromName(trimmed));
+    const finalExt =
+      scope === 'global'
+        ? normalizeExtension(extension || inferExtensionFromName(trimmed))
+        : normalizeExtension(folder?.extension || '.txt');
 
     setSaving(true);
     setError('');
     try {
-      await onSave(trimmed, finalExt);
+      await onSave(trimmed, finalExt, finalParentId);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error en desar la carpeta.');
@@ -226,13 +248,23 @@ export const FolderModal: React.FC<FolderModalProps> = ({
 
   return (
     <ModalShell
-      title={folder ? 'Editar carpeta' : 'Nova carpeta'}
-      subtitle="Defineix el nom del llenguatge i l’extensió que s’utilitzarà en descarregar fitxers."
+      title={
+        folder
+          ? 'Editar carpeta'
+          : initialParentId
+            ? 'Nova subcarpeta'
+            : 'Nova carpeta'
+      }
+      subtitle={
+        scope === 'personal'
+          ? 'Pots posar-li el nom que vulguis i niuar-la dins de qualsevol altra carpeta. Dins hi pots barrejar codis de diferents llenguatges.'
+          : 'Crea o edita una carpeta general de la biblioteca pública.'
+      }
       onClose={onClose}
     >
       <form onSubmit={handleSubmit} className="space-y-4">
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div className="sm:col-span-2">
+        <div className={scope === 'global' ? 'grid grid-cols-1 sm:grid-cols-3 gap-3' : ''}>
+          <div className={scope === 'global' ? 'sm:col-span-2' : ''}>
             <label htmlFor="folder-name" className="block text-xs font-medium text-[#8b949e] mb-1.5">
               Nom de la carpeta
             </label>
@@ -242,36 +274,54 @@ export const FolderModal: React.FC<FolderModalProps> = ({
               autoFocus
               value={name}
               onChange={(e) => handleNameChange(e.target.value)}
-              placeholder="Ex: Rust, SQL, Bash"
+              placeholder={scope === 'personal' ? 'Ex: Projectes 2025, Robots, Web...' : 'Ex: Python, C++, Rust...'}
               className="w-full px-3 py-2 text-sm bg-[#0d1117] text-[#e6edf3] placeholder-[#7d8590] border border-[#30363d] rounded-md focus:outline-none focus:ring-2 focus:ring-[#58a6ff] focus:border-[#58a6ff]"
             />
           </div>
 
-          <div>
-            <label htmlFor="folder-extension" className="block text-xs font-medium text-[#8b949e] mb-1.5">
-              Extensió d’arxiu
-            </label>
-            <input
-              id="folder-extension"
-              type="text"
-              value={extension}
-              onChange={(e) => {
-                setExtTouched(true);
-                setExtension(e.target.value);
-              }}
-              placeholder=".rs"
-              className="w-full px-3 py-2 text-sm font-mono bg-[#0d1117] text-[#e6edf3] placeholder-[#7d8590] border border-[#30363d] rounded-md focus:outline-none focus:ring-2 focus:ring-[#58a6ff] focus:border-[#58a6ff]"
-            />
-          </div>
+          {scope === 'global' && (
+            <div>
+              <label htmlFor="folder-extension" className="block text-xs font-medium text-[#8b949e] mb-1.5">
+                Extensió
+              </label>
+              <input
+                id="folder-extension"
+                type="text"
+                value={extension}
+                onChange={(e) => {
+                  setExtTouched(true);
+                  setExtension(e.target.value);
+                }}
+                placeholder=".py"
+                className="w-full px-3 py-2 text-sm font-mono bg-[#0d1117] text-[#e6edf3] placeholder-[#7d8590] border border-[#30363d] rounded-md focus:outline-none focus:ring-2 focus:ring-[#58a6ff] focus:border-[#58a6ff]"
+              />
+            </div>
+          )}
         </div>
 
-        <p className="text-xs text-[#7d8590]">
-          Els fitxers d’aquesta carpeta es descarregaran com a{' '}
-          <span className="font-mono text-[#8b949e]">
-            exemple{normalizeExtension(extension || inferExtensionFromName(name || 'text'))}
-          </span>
-          .
-        </p>
+        <div>
+          <label htmlFor="folder-parent" className="block text-xs font-medium text-[#8b949e] mb-1.5">
+            Carpeta mare <span className="text-[#7d8590] font-normal">(opcional)</span>
+          </label>
+          <select
+            id="folder-parent"
+            value={parentId}
+            onChange={(e) => {
+              setParentId(e.target.value);
+              if (error) setError('');
+            }}
+            className="w-full px-3 py-2 text-sm bg-[#0d1117] text-[#e6edf3] border border-[#30363d] rounded-md focus:outline-none focus:ring-2 focus:ring-[#58a6ff] focus:border-[#58a6ff]"
+          >
+            <option value="">Cap (nivell principal)</option>
+            {parentOptions.map((item) => (
+              <option key={item.folder.id} value={item.folder.id}>
+                {'\u00A0'.repeat(item.depth * 3)}
+                {item.depth > 0 ? '└ ' : ''}
+                {item.folder.name}
+              </option>
+            ))}
+          </select>
+        </div>
 
         {error && (
           <p className="text-xs text-[#f85149]" role="alert">
@@ -300,7 +350,7 @@ export const FolderModal: React.FC<FolderModalProps> = ({
   );
 };
 
-// 3. Modal de crear / editar snippet (tots els codis nous d'usuari es creen sempre com a Privats)
+// 3. Modal de crear / editar snippet amb selector de llenguatge independent i carpeta niuada
 interface SnippetModalProps {
   snippet: Snippet | null;
   folders: Folder[];
@@ -309,7 +359,8 @@ interface SnippetModalProps {
   onClose: () => void;
   onSave: (data: {
     title: string;
-    folder_id: string;
+    folder_id: string | null;
+    language: string;
     description: string;
     code: string;
     is_public: boolean;
@@ -325,22 +376,22 @@ export const SnippetModal: React.FC<SnippetModalProps> = ({
   onSave,
 }) => {
   const [title, setTitle] = useState(snippet?.title || '');
-  const [folderId, setFolderId] = useState(
-    snippet?.folder_id || defaultFolderId || folders[0]?.id || ''
+  const [language, setLanguage] = useState(snippet?.language || 'Python');
+  const [folderId, setFolderId] = useState<string>(
+    snippet ? snippet.folder_id || '' : defaultFolderId || ''
   );
   const [description, setDescription] = useState(snippet?.description || '');
   const [code, setCode] = useState(snippet?.code || '');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
+  const flatFolders = useMemo(() => flattenFolderTree(buildFolderTree(folders)), [folders]);
+  const selectedExt = getExtensionForLanguage(language);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) {
       setError('El títol del fragment és obligatori.');
-      return;
-    }
-    if (!folderId) {
-      setError('Selecciona una carpeta.');
       return;
     }
     if (!code.trim()) {
@@ -353,7 +404,8 @@ export const SnippetModal: React.FC<SnippetModalProps> = ({
     try {
       await onSave({
         title: title.trim(),
-        folder_id: folderId,
+        folder_id: folderId || null,
+        language,
         description: description.trim(),
         code,
         // En editar es conserva l'estat actual; en crear per usuari sempre és Privat
@@ -372,16 +424,16 @@ export const SnippetModal: React.FC<SnippetModalProps> = ({
       title={snippet ? 'Editar fragment de codi' : 'Nou fragment de codi'}
       subtitle={
         snippet
-          ? 'Actualitza el títol, la carpeta, la descripció o el contingut del teu fragment.'
+          ? 'Actualitza el títol, el llenguatge, la carpeta o el contingut del teu fragment.'
           : forcePublic
-            ? 'Publicat com a CodeSave a la carpeta general del llenguatge.'
+            ? 'Es publicarà com a CodeSave dins Projectes Públics.'
             : 'Es desarà automàticament com a Privat a «Els meus projectes». Podràs publicar-lo quan vulguis.'
       }
       onClose={onClose}
       maxWidth="max-w-3xl"
     >
       <form onSubmit={handleSubmit} className="space-y-4">
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div className="sm:col-span-2">
             <label htmlFor="snippet-title" className="block text-xs font-medium text-[#8b949e] mb-1.5">
               Títol del codi
@@ -401,8 +453,26 @@ export const SnippetModal: React.FC<SnippetModalProps> = ({
           </div>
 
           <div>
+            <label htmlFor="snippet-language" className="block text-xs font-medium text-[#8b949e] mb-1.5">
+              Llenguatge <span className="font-mono text-[#7d8590]">({selectedExt})</span>
+            </label>
+            <select
+              id="snippet-language"
+              value={language}
+              onChange={(e) => setLanguage(e.target.value)}
+              className="w-full px-3 py-2 text-sm bg-[#0d1117] text-[#e6edf3] border border-[#30363d] rounded-md focus:outline-none focus:ring-2 focus:ring-[#58a6ff] focus:border-[#58a6ff]"
+            >
+              {LANGUAGE_OPTIONS.map((lang) => (
+                <option key={lang} value={lang}>
+                  {lang} ({getExtensionForLanguage(lang)})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
             <label htmlFor="snippet-folder" className="block text-xs font-medium text-[#8b949e] mb-1.5">
-              Carpeta / Llenguatge
+              Carpeta <span className="text-[#7d8590] font-normal">(opcional)</span>
             </label>
             <select
               id="snippet-folder"
@@ -410,9 +480,12 @@ export const SnippetModal: React.FC<SnippetModalProps> = ({
               onChange={(e) => setFolderId(e.target.value)}
               className="w-full px-3 py-2 text-sm bg-[#0d1117] text-[#e6edf3] border border-[#30363d] rounded-md focus:outline-none focus:ring-2 focus:ring-[#58a6ff] focus:border-[#58a6ff]"
             >
-              {folders.map((f) => (
-                <option key={f.id} value={f.id}>
-                  {f.name} ({f.extension})
+              <option value="">Sense carpeta (arrel)</option>
+              {flatFolders.map((item) => (
+                <option key={item.folder.id} value={item.folder.id}>
+                  {'\u00A0'.repeat(item.depth * 3)}
+                  {item.depth > 0 ? '└ ' : ''}
+                  {item.folder.name}
                 </option>
               ))}
             </select>
@@ -485,6 +558,7 @@ interface DeleteConfirmModalProps {
   itemType: 'folder' | 'snippet' | 'user';
   itemName: string;
   affectedSnippetsCount?: number;
+  affectedSubfoldersCount?: number;
   onClose: () => void;
   onConfirm: () => Promise<void>;
 }
@@ -493,6 +567,7 @@ export const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
   itemType,
   itemName,
   affectedSnippetsCount = 0,
+  affectedSubfoldersCount = 0,
   onClose,
   onConfirm,
 }) => {
@@ -523,10 +598,19 @@ export const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
             <p>
               Segur que vols eliminar <span className="font-semibold">«{itemName}»</span>?
             </p>
-            {(itemType === 'folder' || itemType === 'user') && affectedSnippetsCount > 0 && (
+            {itemType === 'folder' && affectedSubfoldersCount > 0 && (
               <p className="mt-1.5 text-xs text-[#f85149]">
-                També s’eliminaran {affectedSnippetsCount}{' '}
-                {affectedSnippetsCount === 1 ? 'fragment associat' : 'fragments associats'}.
+                També s’eliminaran {affectedSubfoldersCount}{' '}
+                {affectedSubfoldersCount === 1 ? 'subcarpeta interior' : 'subcarpetes interiors'}.
+              </p>
+            )}
+            {(itemType === 'folder' || itemType === 'user') && affectedSnippetsCount > 0 && (
+              <p className="mt-1 text-xs text-[#f85149]">
+                {affectedSnippetsCount}{' '}
+                {affectedSnippetsCount === 1 ? 'fragment associat' : 'fragments associats'}{' '}
+                {itemType === 'folder'
+                  ? 's’eliminaran o quedaran sense carpeta segons la configuració de Supabase.'
+                  : 's’eliminaran amb aquest compte.'}
               </p>
             )}
             <p className="mt-1.5 text-xs text-[#8b949e]">
@@ -550,133 +634,6 @@ export const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
             className="px-4 py-2 text-xs font-semibold text-white bg-[#da3633] hover:bg-[#f85149] disabled:opacity-50 rounded-md transition-colors"
           >
             {deleting ? 'Eliminant...' : 'Eliminar'}
-          </button>
-        </div>
-      </div>
-    </ModalShell>
-  );
-};
-
-// 5. Panell SQL Supabase i EmailJS dins del Mode Admin
-interface SqlSetupModalProps {
-  storageMode: StorageMode;
-  warningMessage: string | null;
-  onClose: () => void;
-  onNotify: (text: string, tone?: 'success' | 'error') => void;
-}
-
-export const SqlSetupModal: React.FC<SqlSetupModalProps> = ({
-  storageMode,
-  warningMessage,
-  onClose,
-  onNotify,
-}) => {
-  const [copied, setCopied] = useState(false);
-  const displayUrl = getSupabaseDisplayUrl();
-  const emailConfigured = isEmailJsConfigured();
-
-  const handleCopySql = async () => {
-    const ok = await copyToClipboard(SUPABASE_SETUP_SQL);
-    if (ok) {
-      setCopied(true);
-      onNotify('Script SQL copiat al porta-retalls.');
-      window.setTimeout(() => setCopied(false), 2000);
-    } else {
-      onNotify('No s’ha pogut copiar el SQL automàticament.', 'error');
-    }
-  };
-
-  return (
-    <ModalShell
-      title="Configuració SQL Supabase i EmailJS"
-      subtitle="Executa aquest script a l’Editor SQL de Supabase per actualitzar les taules users, folders i snippets."
-      onClose={onClose}
-      maxWidth="max-w-3xl"
-    >
-      <div className="space-y-4">
-        {/* Estat dels serveis */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div className="p-3.5 rounded-lg bg-[#0d1117] border border-[#30363d] text-xs leading-relaxed">
-            <div className="flex items-center gap-2 font-medium text-[#e6edf3]">
-              <Database className="w-4 h-4 text-[#58a6ff] shrink-0" />
-              <span>
-                Supabase:{' '}
-                <span className={storageMode === 'supabase' ? 'text-[#3fb950]' : 'text-[#58a6ff]'}>
-                  {storageMode === 'supabase' ? 'Connectat' : 'Mode local'}
-                </span>
-              </span>
-            </div>
-            <p className="text-[#8b949e] mt-1">
-              {storageMode === 'supabase' && displayUrl
-                ? displayUrl
-                : 'Enganxa SUPABASE_URL i SUPABASE_ANON_KEY al final de src/lib/supabaseConfig.ts.'}
-            </p>
-          </div>
-
-          <div className="p-3.5 rounded-lg bg-[#0d1117] border border-[#30363d] text-xs leading-relaxed">
-            <div className="flex items-center gap-2 font-medium text-[#e6edf3]">
-              <Mail className="w-4 h-4 text-[#58a6ff] shrink-0" />
-              <span>
-                EmailJS:{' '}
-                <span className={emailConfigured ? 'text-[#3fb950]' : 'text-[#58a6ff]'}>
-                  {emailConfigured ? 'Configurat' : 'Registre local'}
-                </span>
-              </span>
-            </div>
-            <p className="text-[#8b949e] mt-1">
-              Destinació: <span className="font-mono text-[#e6edf3]">{SUPPORT_DESTINATION_EMAIL}</span>.
-              Variables plantilla: <span className="font-mono">username</span>,{' '}
-              <span className="font-mono">message</span>.
-            </p>
-          </div>
-        </div>
-
-        {warningMessage && (
-          <p className="text-xs text-[#d29922] leading-relaxed">{warningMessage}</p>
-        )}
-
-        {/* Script SQL amb ressaltat i botó de còpia */}
-        <div className="border border-[#30363d] rounded-lg overflow-hidden bg-[#0d1117]">
-          <div className="flex items-center justify-between px-4 py-2.5 bg-[#161b22] border-b border-[#30363d]">
-            <span className="text-xs font-mono text-[#8b949e]">schema_supabase_v2.sql</span>
-            <button
-              type="button"
-              onClick={handleCopySql}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
-                copied
-                  ? 'bg-[#238636] text-white'
-                  : 'bg-[#1f6feb] hover:bg-[#388bfd] text-white'
-              }`}
-            >
-              {copied ? (
-                <>
-                  <Check className="w-3.5 h-3.5" />
-                  <span>SQL copiat</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="w-3.5 h-3.5" />
-                  <span>Copiar SQL</span>
-                </>
-              )}
-            </button>
-          </div>
-          <div className="max-h-[42vh] overflow-auto py-3">
-            <CodeHighlighter code={SUPABASE_SETUP_SQL} language="sql" compact />
-          </div>
-        </div>
-
-        <div className="flex items-center justify-between gap-4 text-xs text-[#8b949e]">
-          <span>
-            Claus agrupades al final de{' '}
-            <code className="font-mono text-[#e6edf3]">src/lib/supabaseConfig.ts</code>.
-          </span>
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2 text-xs font-medium text-[#e6edf3] bg-[#21262d] hover:bg-[#30363d] border border-[#30363d] rounded-md transition-colors shrink-0"
-          >
-            Tancar
           </button>
         </div>
       </div>

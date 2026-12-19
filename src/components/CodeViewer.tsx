@@ -11,6 +11,8 @@ import {
   Plus,
   Globe,
   Lock,
+  User as UserIcon,
+  Folder as FolderIcon,
 } from 'lucide-react';
 import type { Folder, Snippet } from '../types/snippet';
 import { copyToClipboard } from '../lib/clipboard';
@@ -19,38 +21,39 @@ import {
   detectLanguage,
   downloadSnippetFile,
   formatShortDate,
-  inferExtensionFromName,
+  getExtensionForLanguage,
 } from '../lib/formatters';
 import { CodeHighlighter } from './CodeHighlighter';
 
 interface CodeViewerProps {
   snippet: Snippet | null;
-  folder: Folder | null;
+  folderPathLabel: string | null;
   canEdit: boolean;
   canDelete: boolean;
   canToggleVisibility: boolean;
   canCreateSnippet: boolean;
-  hasFolders: boolean;
   onBackMobile: () => void;
   onEdit: (snippet: Snippet) => void;
   onDelete: (snippet: Snippet) => void;
   onToggleVisibility: (snippet: Snippet) => void;
+  onOpenAuthorProfile: (username: string) => void;
   onCreateSnippet: () => void;
   onNotify: (text: string, tone?: 'success' | 'error') => void;
+  folders?: Folder[];
 }
 
 export const CodeViewer: React.FC<CodeViewerProps> = ({
   snippet,
-  folder,
+  folderPathLabel,
   canEdit,
   canDelete,
   canToggleVisibility,
   canCreateSnippet,
-  hasFolders,
   onBackMobile,
   onEdit,
   onDelete,
   onToggleVisibility,
+  onOpenAuthorProfile,
   onCreateSnippet,
   onNotify,
 }) => {
@@ -71,7 +74,7 @@ export const CodeViewer: React.FC<CodeViewerProps> = ({
         <p className="text-sm text-[#8b949e] mt-1.5 max-w-sm leading-relaxed">
           Explora les carpetes de l’esquerra o utilitza el cercador superior per trobar, copiar o descarregar qualsevol snippet.
         </p>
-        {canCreateSnippet && hasFolders && (
+        {canCreateSnippet && (
           <button
             type="button"
             onClick={onCreateSnippet}
@@ -85,8 +88,8 @@ export const CodeViewer: React.FC<CodeViewerProps> = ({
     );
   }
 
-  const languageName = folder?.name || 'Text pla';
-  const fileExtension = folder?.extension || inferExtensionFromName(languageName);
+  const languageName = snippet.language || 'Altres';
+  const fileExtension = getExtensionForLanguage(languageName);
   const language = detectLanguage(languageName);
   const lineCount = countLines(snippet.code);
 
@@ -132,13 +135,35 @@ export const CodeViewer: React.FC<CodeViewerProps> = ({
             )}
 
             <div className="mt-2.5 flex items-center flex-wrap gap-x-2 gap-y-1 text-xs text-[#7d8590]">
-              <span className="font-medium text-[#e6edf3]">
-                {snippet.is_public ? `Creat per: ${snippet.author_username}` : 'Privat'}
-              </span>
+              {snippet.is_public ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenAuthorProfile(snippet.author_username)}
+                  title={`Veure perfil públic de ${snippet.author_username}`}
+                  className="inline-flex items-center gap-1 font-medium text-[#e6edf3] hover:text-[#58a6ff] transition-colors"
+                >
+                  <UserIcon className="w-3.5 h-3.5 text-[#58a6ff]" />
+                  <span>Creat per: {snippet.author_username}</span>
+                </button>
+              ) : (
+                <span className="inline-flex items-center gap-1 font-medium text-[#e6edf3]">
+                  <Lock className="w-3 h-3 text-[#8b949e]" />
+                  <span>Privat</span>
+                </span>
+              )}
               <span aria-hidden="true">·</span>
               <span className="text-[#8b949e]">
                 {languageName} ({fileExtension})
               </span>
+              {folderPathLabel && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="inline-flex items-center gap-1 text-[#8b949e]">
+                    <FolderIcon className="w-3 h-3" />
+                    <span>{folderPathLabel}</span>
+                  </span>
+                </>
+              )}
               <span aria-hidden="true">·</span>
               <span className="font-mono tabular-nums">
                 {lineCount} {lineCount === 1 ? 'línia' : 'línies'}
@@ -174,7 +199,7 @@ export const CodeViewer: React.FC<CodeViewerProps> = ({
                 title={
                   snippet.is_public
                     ? 'Convertir aquest codi en privat'
-                    : 'Publicar aquest codi a la carpeta general'
+                    : 'Publicar aquest codi'
                 }
                 className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff] ${
                   snippet.is_public

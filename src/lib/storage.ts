@@ -9,23 +9,20 @@ import type {
   SupportMessage,
 } from '../types/snippet';
 import { hashPassword, verifyPassword } from './crypto';
-import { inferExtensionFromName, normalizeExtension } from './formatters';
+import {
+  getExtensionForLanguage,
+  inferExtensionFromName,
+  normalizeExtension,
+  normalizeLanguageLabel,
+} from './formatters';
 import {
   getSupabaseClient,
   isSupabaseConfigured,
   waitForSupabaseClient,
 } from './supabaseConfig';
 
-// Només s'usa localStorage com a bústia temporal dels missatges de suport
-// mentre no hi hagi claus configurades per a EmailJS.
+// Només s'usa localStorage com a bústia temporal dels missatges de suport antics
 const MESSAGES_KEY = 'codeteca_support_messages_v1';
-
-function generateId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  return `id-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-}
 
 function escapeLikePattern(value: string): string {
   return value.replace(/[\\%_]/g, (ch) => `\\${ch}`);
@@ -38,22 +35,28 @@ function normalizeFolder(raw: Partial<Folder> & { id: string; name: string }): F
     extension: raw.extension
       ? normalizeExtension(raw.extension)
       : inferExtensionFromName(raw.name),
+    user_id: raw.user_id ?? null,
+    parent_id: raw.parent_id ?? null,
     created_at: raw.created_at || new Date().toISOString(),
   };
 }
 
 function normalizeSnippet(
-  raw: Partial<Snippet> & { id: string; title: string; code: string; folder_id: string }
+  raw: Partial<Snippet> & { id: string; title: string; code: string },
+  foldersById: Record<string, Folder> = {}
 ): Snippet {
   const rawAuthor = raw.author_username?.trim() || 'CodeSave';
   const normalizedAuthor =
     rawAuthor === 'Codeteca' && (raw.user_id ?? null) === null ? 'CodeSave' : rawAuthor;
+  const folderId = raw.folder_id ?? null;
+  const fallbackFolderName = folderId ? foldersById[folderId]?.name || null : null;
   return {
     id: raw.id,
     title: raw.title,
     description: raw.description ?? null,
     code: raw.code,
-    folder_id: raw.folder_id,
+    folder_id: folderId,
+    language: normalizeLanguageLabel(raw.language, fallbackFolderName),
     author_username: normalizedAuthor,
     user_id: raw.user_id ?? null,
     is_public: typeof raw.is_public === 'boolean' ? raw.is_public : false,
@@ -103,11 +106,16 @@ export async function loadLibrary(): Promise<LibraryData> {
   const folders = (
     (foldersRes.data as Array<Partial<Folder> & { id: string; name: string }>) || []
   ).map(normalizeFolder);
+
+  const foldersById: Record<string, Folder> = {};
+  for (const f of folders) {
+    foldersById[f.id] = f;
+  }
+
   const snippets = (
-    (snippetsRes.data as Array<
-      Partial<Snippet> & { id: string; title: string; code: string; folder_id: string }
-    >) || []
-  ).map(normalizeSnippet);
+    (snippetsRes.data as Array<Partial<Snippet> & { id: string; title: string; code: string }>) ||
+    []
+  ).map((raw) => normalizeSnippet(raw, foldersById));
 
   return {
     folders,
@@ -130,18 +138,25 @@ export async function seedDefaultDataToSupabase(): Promise<SeedResult> {
   const client = await requireSupabaseClient();
   const current = await loadLibrary();
 
-  const folderByName = new Map<string, Folder>();
+  const globalFolderByName = new Map<string, Folder>();
   for (const folder of current.folders) {
-    folderByName.set(folder.name.trim().toLowerCase(), folder);
+    if (folder.user_id === null) {
+      globalFolderByName.set(folder.name.trim().toLowerCase(), folder);
+    }
   }
 
   let createdFoldersCount = 0;
   for (const seedFolder of SEED_FOLDERS) {
     const key = seedFolder.name.trim().toLowerCase();
-    if (!folderByName.has(key)) {
+    if (!globalFolderByName.has(key)) {
       const { data, error } = await client
         .from('folders')
-        .insert({ name: seedFolder.name, extension: seedFolder.extension })
+        .insert({
+          name: seedFolder.name,
+          extension: seedFolder.extension,
+          user_id: null,
+          parent_id: null,
+        })
         .select()
         .single();
 
@@ -149,29 +164,30 @@ export async function seedDefaultDataToSupabase(): Promise<SeedResult> {
         throw new Error(error?.message || `No s’ha pogut crear la carpeta «${seedFolder.name}».`);
       }
       const created = normalizeFolder(data as unknown as Folder);
-      folderByName.set(key, created);
+      globalFolderByName.set(key, created);
       createdFoldersCount++;
     }
   }
 
   // Mapejar IDs de seed -> IDs reals de Supabase
-  const seedFolderIdToRealId = new Map<string, string>();
+  const seedFolderIdToReal = new Map<string, Folder>();
   for (const seedFolder of SEED_FOLDERS) {
-    const real = folderByName.get(seedFolder.name.trim().toLowerCase());
+    const real = globalFolderByName.get(seedFolder.name.trim().toLowerCase());
     if (real) {
-      seedFolderIdToRealId.set(seedFolder.id, real.id);
+      seedFolderIdToReal.set(seedFolder.id, real);
     }
   }
 
   const existingSnippetKeys = new Set(
-    current.snippets.map((s) => `${s.folder_id}::${s.title.trim().toLowerCase()}`)
+    current.snippets.map((s) => `${s.folder_id || 'root'}::${s.title.trim().toLowerCase()}`)
   );
 
   let createdSnippetsCount = 0;
   for (const seedSnippet of SEED_SNIPPETS) {
-    const realFolderId = seedFolderIdToRealId.get(seedSnippet.folder_id);
-    if (!realFolderId) continue;
-    const dedupeKey = `${realFolderId}::${seedSnippet.title.trim().toLowerCase()}`;
+    if (!seedSnippet.folder_id) continue;
+    const realFolder = seedFolderIdToReal.get(seedSnippet.folder_id);
+    if (!realFolder) continue;
+    const dedupeKey = `${realFolder.id}::${seedSnippet.title.trim().toLowerCase()}`;
     if (existingSnippetKeys.has(dedupeKey)) continue;
 
     const { error } = await client
@@ -180,7 +196,8 @@ export async function seedDefaultDataToSupabase(): Promise<SeedResult> {
         title: seedSnippet.title,
         description: seedSnippet.description,
         code: seedSnippet.code,
-        folder_id: realFolderId,
+        folder_id: realFolder.id,
+        language: normalizeLanguageLabel(null, realFolder.name),
         author_username: 'CodeSave',
         user_id: null,
         is_public: true,
@@ -346,12 +363,18 @@ export async function deleteUserAccount(userId: string, _mode: StorageMode): Pro
 }
 
 // ============================================================================
-// GESTIÓ DE CARPETES A SUPABASE (TAULA public.folders)
+// GESTIÓ DE CARPETES I SUBCARPETES A SUPABASE (TAULA public.folders)
 // ============================================================================
+export interface FolderOptions {
+  user_id?: string | null;
+  parent_id?: string | null;
+}
+
 export async function createFolder(
   name: string,
   extension: string,
-  _mode: StorageMode
+  _mode: StorageMode,
+  options?: FolderOptions
 ): Promise<Folder> {
   const cleanName = name.trim();
   const cleanExt = normalizeExtension(extension || inferExtensionFromName(cleanName));
@@ -360,7 +383,12 @@ export async function createFolder(
   const client = await requireSupabaseClient();
   const { data, error } = await client
     .from('folders')
-    .insert({ name: cleanName, extension: cleanExt })
+    .insert({
+      name: cleanName,
+      extension: cleanExt,
+      user_id: options?.user_id ?? null,
+      parent_id: options?.parent_id ?? null,
+    })
     .select()
     .single();
 
@@ -374,16 +402,25 @@ export async function updateFolder(
   id: string,
   name: string,
   extension: string,
-  _mode: StorageMode
+  _mode: StorageMode,
+  options?: { parent_id?: string | null }
 ): Promise<Folder> {
   const cleanName = name.trim();
   const cleanExt = normalizeExtension(extension || inferExtensionFromName(cleanName));
   if (!cleanName) throw new Error('El nom de la carpeta és obligatori.');
 
+  const payload: Record<string, unknown> = {
+    name: cleanName,
+    extension: cleanExt,
+  };
+  if (options && 'parent_id' in options) {
+    payload.parent_id = options.parent_id ?? null;
+  }
+
   const client = await requireSupabaseClient();
   const { data, error } = await client
     .from('folders')
-    .update({ name: cleanName, extension: cleanExt })
+    .update(payload)
     .eq('id', id)
     .select()
     .single();
@@ -409,18 +446,26 @@ export interface SnippetInput {
   title: string;
   description: string;
   code: string;
-  folder_id: string;
+  folder_id: string | null;
+  language: string;
   is_public: boolean;
   author_username: string;
   user_id: string | null;
 }
 
-export async function createSnippet(input: SnippetInput, _mode: StorageMode): Promise<Snippet> {
+export async function createSnippet(
+  input: SnippetInput,
+  _mode: StorageMode,
+  foldersById: Record<string, Folder> = {}
+): Promise<Snippet> {
   const cleanTitle = input.title.trim();
   const cleanDescription = input.description.trim() || null;
+  const cleanLanguage = normalizeLanguageLabel(
+    input.language,
+    input.folder_id ? foldersById[input.folder_id]?.name : null
+  );
   if (!cleanTitle) throw new Error('El títol del codi és obligatori.');
   if (!input.code.trim()) throw new Error('El contingut del codi és obligatori.');
-  if (!input.folder_id) throw new Error('Selecciona una carpeta/llenguatge.');
 
   const client = await requireSupabaseClient();
   const { data, error } = await client
@@ -429,7 +474,8 @@ export async function createSnippet(input: SnippetInput, _mode: StorageMode): Pr
       title: cleanTitle,
       description: cleanDescription,
       code: input.code,
-      folder_id: input.folder_id,
+      folder_id: input.folder_id || null,
+      language: cleanLanguage,
       author_username: input.author_username,
       user_id: input.user_id,
       is_public: input.is_public,
@@ -440,19 +486,23 @@ export async function createSnippet(input: SnippetInput, _mode: StorageMode): Pr
   if (error || !data) {
     throw new Error(error?.message || 'No s’ha pogut desar el fragment a Supabase.');
   }
-  return normalizeSnippet(data as unknown as Snippet);
+  return normalizeSnippet(data as unknown as Snippet, foldersById);
 }
 
 export async function updateSnippet(
   id: string,
-  input: Pick<SnippetInput, 'title' | 'description' | 'code' | 'folder_id' | 'is_public'>,
-  _mode: StorageMode
+  input: Pick<SnippetInput, 'title' | 'description' | 'code' | 'folder_id' | 'language' | 'is_public'>,
+  _mode: StorageMode,
+  foldersById: Record<string, Folder> = {}
 ): Promise<Snippet> {
   const cleanTitle = input.title.trim();
   const cleanDescription = input.description.trim() || null;
+  const cleanLanguage = normalizeLanguageLabel(
+    input.language,
+    input.folder_id ? foldersById[input.folder_id]?.name : null
+  );
   if (!cleanTitle) throw new Error('El títol del codi és obligatori.');
   if (!input.code.trim()) throw new Error('El contingut del codi és obligatori.');
-  if (!input.folder_id) throw new Error('Selecciona una carpeta/llenguatge.');
 
   const client = await requireSupabaseClient();
   const { data, error } = await client
@@ -461,7 +511,8 @@ export async function updateSnippet(
       title: cleanTitle,
       description: cleanDescription,
       code: input.code,
-      folder_id: input.folder_id,
+      folder_id: input.folder_id || null,
+      language: cleanLanguage,
       is_public: input.is_public,
     })
     .eq('id', id)
@@ -471,7 +522,26 @@ export async function updateSnippet(
   if (error || !data) {
     throw new Error(error?.message || 'No s’ha pogut actualitzar el fragment a Supabase.');
   }
-  return normalizeSnippet(data as unknown as Snippet);
+  return normalizeSnippet(data as unknown as Snippet, foldersById);
+}
+
+export async function moveSnippetToFolder(
+  id: string,
+  folderId: string | null,
+  foldersById: Record<string, Folder> = {}
+): Promise<Snippet> {
+  const client = await requireSupabaseClient();
+  const { data, error } = await client
+    .from('snippets')
+    .update({ folder_id: folderId || null })
+    .eq('id', id)
+    .select()
+    .single();
+
+  if (error || !data) {
+    throw new Error(error?.message || 'No s’ha pogut moure el fragment de carpeta.');
+  }
+  return normalizeSnippet(data as unknown as Snippet, foldersById);
 }
 
 export async function deleteSnippet(id: string, _mode: StorageMode): Promise<void> {
@@ -482,8 +552,12 @@ export async function deleteSnippet(id: string, _mode: StorageMode): Promise<voi
   }
 }
 
+export function resolveSnippetExtension(snippet: Snippet): string {
+  return getExtensionForLanguage(snippet.language);
+}
+
 // ============================================================================
-// MISSATGES DE SUPORT LOCALS (NOMÉS RESERVA PER A EMAILJS SENSE CLAUS)
+// MISSATGES DE SUPORT LOCALS (NOMÉS PER A CONSULTA D'ANTICS REGISTRES ADMIN)
 // ============================================================================
 export function loadLocalSupportMessages(): SupportMessage[] {
   try {
@@ -493,18 +567,6 @@ export function loadLocalSupportMessages(): SupportMessage[] {
   } catch {
     return [];
   }
-}
-
-export function saveLocalSupportMessage(username: string, message: string): SupportMessage {
-  const created: SupportMessage = {
-    id: generateId(),
-    username: username.trim(),
-    message: message.trim(),
-    created_at: new Date().toISOString(),
-  };
-  const current = loadLocalSupportMessages();
-  localStorage.setItem(MESSAGES_KEY, JSON.stringify([created, ...current]));
-  return created;
 }
 
 export function deleteLocalSupportMessage(id: string): SupportMessage[] {

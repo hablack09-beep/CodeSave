@@ -12,6 +12,7 @@ import {
   Users,
   Inbox,
   Check,
+  Search,
 } from 'lucide-react';
 import type { AppUser, Snippet, StorageMode, SupportMessage } from '../types/snippet';
 import {
@@ -446,6 +447,7 @@ export const AdminUsersModal: React.FC<AdminUsersModalProps> = ({
   const [resettingUserId, setResettingUserId] = useState<string | null>(null);
   const [newPassword, setNewPassword] = useState('');
   const [savingReset, setSavingReset] = useState(false);
+  const [userSearch, setUserSearch] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -471,12 +473,26 @@ export const AdminUsersModal: React.FC<AdminUsersModalProps> = ({
     };
   }, [storageMode, refreshToken]);
 
-  const userSnippetCounts = snippets.reduce<Record<string, number>>((acc, s) => {
+  const userSnippetStats = snippets.reduce<
+    Record<string, { total: number; publicCount: number }>
+  >((acc, s) => {
     if (s.user_id) {
-      acc[s.user_id] = (acc[s.user_id] || 0) + 1;
+      if (!acc[s.user_id]) {
+        acc[s.user_id] = { total: 0, publicCount: 0 };
+      }
+      acc[s.user_id].total += 1;
+      if (s.is_public) {
+        acc[s.user_id].publicCount += 1;
+      }
     }
     return acc;
   }, {});
+
+  const filteredUsers = users.filter((u) => {
+    const q = userSearch.trim().toLowerCase();
+    if (!q) return true;
+    return u.username.toLowerCase().includes(q);
+  });
 
   const handleConfirmReset = async (user: AppUser) => {
     if (newPassword.length < 4) {
@@ -556,79 +572,115 @@ export const AdminUsersModal: React.FC<AdminUsersModalProps> = ({
               </p>
             </div>
           ) : (
-            <div className="border border-[#30363d] rounded-lg divide-y divide-[#21262d] bg-[#0d1117]">
-              {users.map((user) => {
-                const count = userSnippetCounts[user.id] || 0;
-                const isResetting = resettingUserId === user.id;
+            <div className="space-y-3">
+              {/* Barra de cerca d'usuaris */}
+              <div className="relative">
+                <Search
+                  className="w-4 h-4 text-[#7d8590] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  value={userSearch}
+                  onChange={(e) => setUserSearch(e.target.value)}
+                  placeholder="Cercar usuari pel nom..."
+                  aria-label="Cercar usuari pel nom"
+                  className="w-full pl-9 pr-9 py-2 text-xs bg-[#0d1117] text-[#e6edf3] placeholder-[#7d8590] border border-[#30363d] rounded-md focus:outline-none focus:ring-2 focus:ring-[#58a6ff] focus:border-[#58a6ff]"
+                />
+                {userSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setUserSearch('')}
+                    aria-label="Netejar cerca d’usuaris"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-[#7d8590] hover:text-[#e6edf3]"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
 
-                return (
-                  <div key={user.id} className="p-3.5 space-y-3">
-                    <div className="flex items-center justify-between gap-3 flex-wrap">
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-[#e6edf3] truncate">
-                          {user.username}
-                        </p>
-                        <p className="text-xs text-[#7d8590] mt-0.5 flex items-center gap-1.5 flex-wrap">
-                          <span className="font-mono tabular-nums">
-                            {count} {count === 1 ? 'codi' : 'codis'}
-                          </span>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-mono tabular-nums">
-                            Alta: {formatShortDate(user.created_at)}
-                          </span>
-                          <span aria-hidden="true">·</span>
-                          <span>Contrasenya xifrada</span>
-                        </p>
-                      </div>
+              {filteredUsers.length === 0 ? (
+                <div className="py-8 text-center border border-[#30363d] rounded-lg bg-[#0d1117]">
+                  <p className="text-xs text-[#8b949e]">
+                    Cap usuari coincideix amb «{userSearch.trim()}».
+                  </p>
+                </div>
+              ) : (
+                <div className="border border-[#30363d] rounded-lg divide-y divide-[#21262d] bg-[#0d1117]">
+                  {filteredUsers.map((user) => {
+                    const stats = userSnippetStats[user.id] || { total: 0, publicCount: 0 };
+                    const isResetting = resettingUserId === user.id;
 
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setResettingUserId(isResetting ? null : user.id);
-                            setNewPassword('');
-                          }}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-[#e6edf3] bg-[#21262d] hover:bg-[#30363d] border border-[#30363d] rounded-md transition-colors whitespace-nowrap"
-                        >
-                          <KeyRound className="w-3.5 h-3.5 text-[#58a6ff]" />
-                          <span>Restablir contrasenya</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onRequestDeleteUser(user, count)}
-                          aria-label={`Eliminar usuari ${user.username}`}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#f85149] bg-[#21262d] hover:bg-[#f85149]/15 border border-[#30363d] hover:border-[#f85149]/40 rounded-md transition-colors whitespace-nowrap"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>Eliminar</span>
-                        </button>
-                      </div>
-                    </div>
+                    return (
+                      <div key={user.id} className="p-3.5 space-y-3">
+                        <div className="flex items-center justify-between gap-3 flex-wrap">
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-[#e6edf3] truncate">
+                              {user.username}
+                            </p>
+                            <p className="text-xs text-[#7d8590] mt-0.5 flex items-center gap-1.5 flex-wrap">
+                              <span className="font-mono tabular-nums">
+                                {stats.total} {stats.total === 1 ? 'codi' : 'codis'} ({stats.publicCount} públics)
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono tabular-nums">
+                                Alta: {formatShortDate(user.created_at)}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span>Hash PBKDF2 segur</span>
+                            </p>
+                          </div>
 
-                    {isResetting && (
-                      <div className="flex items-center gap-2 pt-1">
-                        <input
-                          type="text"
-                          autoFocus
-                          value={newPassword}
-                          onChange={(e) => setNewPassword(e.target.value)}
-                          placeholder="Nova contrasenya temporal (mínim 4 caràcters)"
-                          className="flex-1 px-3 py-1.5 text-xs bg-[#161b22] text-[#e6edf3] placeholder-[#7d8590] border border-[#30363d] rounded-md focus:outline-none focus:ring-2 focus:ring-[#58a6ff]"
-                        />
-                        <button
-                          type="button"
-                          disabled={savingReset}
-                          onClick={() => handleConfirmReset(user)}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-[#238636] hover:bg-[#2ea043] disabled:opacity-50 rounded-md transition-colors whitespace-nowrap"
-                        >
-                          <Check className="w-3.5 h-3.5" />
-                          <span>{savingReset ? 'Desant...' : 'Desar'}</span>
-                        </button>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setResettingUserId(isResetting ? null : user.id);
+                                setNewPassword('');
+                              }}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-[#e6edf3] bg-[#21262d] hover:bg-[#30363d] border border-[#30363d] rounded-md transition-colors whitespace-nowrap"
+                            >
+                              <KeyRound className="w-3.5 h-3.5 text-[#58a6ff]" />
+                              <span>Restablir contrasenya</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onRequestDeleteUser(user, stats.total)}
+                              aria-label={`Eliminar usuari ${user.username}`}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#f85149] bg-[#21262d] hover:bg-[#f85149]/15 border border-[#30363d] hover:border-[#f85149]/40 rounded-md transition-colors whitespace-nowrap"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Eliminar</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        {isResetting && (
+                          <div className="flex items-center gap-2 pt-1">
+                            <input
+                              type="text"
+                              autoFocus
+                              value={newPassword}
+                              onChange={(e) => setNewPassword(e.target.value)}
+                              placeholder="Nova contrasenya temporal (mínim 4 caràcters)"
+                              className="flex-1 px-3 py-1.5 text-xs bg-[#161b22] text-[#e6edf3] placeholder-[#7d8590] border border-[#30363d] rounded-md focus:outline-none focus:ring-2 focus:ring-[#58a6ff]"
+                            />
+                            <button
+                              type="button"
+                              disabled={savingReset}
+                              onClick={() => handleConfirmReset(user)}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-[#238636] hover:bg-[#2ea043] disabled:opacity-50 rounded-md transition-colors whitespace-nowrap"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              <span>{savingReset ? 'Desant...' : 'Desar'}</span>
+                            </button>
+                          </div>
+                        )}
                       </div>
-                    )}
-                  </div>
-                );
-              })}
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )
         ) : messages.length === 0 ? (
